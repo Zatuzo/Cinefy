@@ -24,10 +24,12 @@ import {
   History,
   ArrowLeft,
   ChevronRight,
+  ChevronDown,
   User,
   Compass,
   Award,
-  Tag
+  Tag,
+  Play
 } from 'lucide-react';
 import { 
   searchTMDbMovies, 
@@ -36,10 +38,19 @@ import {
   fetchPersonFilmography,
   fetchMoviesByYear,
   fetchMoviesByGenreName,
-  fetchSimilarMovies
+  fetchSimilarMovies,
+  sanitizeTitle
 } from '../services/tmdb';
 import PosterImage from './PosterImage';
 import { useOutsideClick } from '../hooks/use-outside-click';
+import { TMDB_IMAGE_BASE } from '../config';
+
+function getCastInitials(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 const STAR_SLOTS = [1, 2, 3, 4, 5];
 
@@ -51,8 +62,8 @@ function isSameFilm(f1, f2) {
   const n1 = (f1.name || f1.Name || f1.title || '').trim().toLowerCase();
   const n2 = (f2.name || f2.Name || f2.title || '').trim().toLowerCase();
   if (n1 && n2 && n1 === n2) {
-    const y1 = parseInt(f1.year || f1.Year, 10);
-    const y2 = parseInt(f2.year || f2.Year, 10);
+    const y1 = parseInt(f1.year || f1.Year || (f1.release_date ? f1.release_date.split('-')[0] : ''), 10);
+    const y2 = parseInt(f2.year || f2.Year || (f2.release_date ? f2.release_date.split('-')[0] : ''), 10);
     if (!y1 || !y2 || y1 === y2) return true;
   }
   return false;
@@ -512,6 +523,14 @@ export default function QuickLogModal({
   const [watchDate, setWatchDate] = useState(new Date().toISOString().split('T')[0]);
   const [isFavorite, setIsFavorite] = useState(false);
   const [isRewatch, setIsRewatch] = useState(false);
+  const [contentTab, setContentTab] = useState('cast'); // 'cast' | 'similar'
+  const [selectedPerson, setSelectedPerson] = useState(null); // { name, role } | null
+  const [personCreditFilms, setPersonCreditFilms] = useState([]);
+  const [isLoadingPersonCredits, setIsLoadingPersonCredits] = useState(false);
+  const [isReviewOpen, setIsReviewOpen] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [savedSeconds, setSavedSeconds] = useState(0);
+  const autoOpenedReviewRef = useRef(false);
 
   // Status State
   const [isSearching, setIsSearching] = useState(false);
@@ -544,6 +563,7 @@ export default function QuickLogModal({
   useEffect(() => {
     if (isOpen) {
       setNavStack([{ type: 'film', data: initialMovie }]);
+      setSelectedPerson(null);
       setConfirmDelete(false);
       setDeleteSuccess(false);
       setSavedSuccess(false);
@@ -599,7 +619,7 @@ export default function QuickLogModal({
       return;
     }
 
-    const title = selectedMovie.title || selectedMovie.name || selectedMovie.Name;
+    const title = sanitizeTitle(selectedMovie.title || selectedMovie.name || selectedMovie.Name);
     const year = selectedMovie.year || selectedMovie.Year;
 
     let isMounted = true;
@@ -619,7 +639,16 @@ export default function QuickLogModal({
 
   // Navigation handlers
   const handlePushFilm = (movie) => {
+    setSelectedPerson(null);
     setNavStack(prev => [...prev, { type: 'film', data: movie }]);
+  };
+
+  const handleTogglePersonDrawer = (name, role = 'Actor', id = null) => {
+    if (!name || name === 'Director' || name === 'Unknown Director') return;
+    setSelectedPerson(prev => (prev?.name === name && prev?.role === role ? null : { id, name, role }));
+    if (role === 'Director') {
+      setContentTab('cast');
+    }
   };
 
   const handlePushPerson = (name, role = 'Actor') => {
@@ -657,6 +686,7 @@ export default function QuickLogModal({
     setWatchDate(new Date().toISOString().split('T')[0]);
     setIsRewatch(movieLogs.length > 0);
     setConfirmDelete(false);
+    setIsReviewOpen(false);
   };
 
   // Switch to Edit a specific screening
@@ -669,6 +699,7 @@ export default function QuickLogModal({
     setIsFavorite(Boolean(log.isFavorite || log.liked));
     setIsRewatch(Boolean(log.rewatch));
     setConfirmDelete(false);
+    setIsReviewOpen(true);
   };
 
   // Lock body scroll and handle Escape key
@@ -772,11 +803,12 @@ export default function QuickLogModal({
 
   // Extracted Metadata fields
   const activeDisplayRating = hoverRating !== null ? hoverRating : rating;
-  const filmTitle = enrichedData?.title || selectedMovie?.title || selectedMovie?.name || selectedMovie?.Name;
+  const filmTitle = enrichedData?.title || sanitizeTitle(selectedMovie?.title || selectedMovie?.name || selectedMovie?.Name);
   const filmYear = enrichedData?.year || selectedMovie?.year || selectedMovie?.Year;
   const filmPoster = enrichedData?.poster || selectedMovie?.posterUrl || selectedMovie?.poster || selectedMovie?.Poster;
   const filmBackdrop = enrichedData?.backdrop || selectedMovie?.backdropUrl || selectedMovie?.backdrop;
   const filmDirector = enrichedData?.director || selectedMovie?.director || selectedMovie?.Director;
+  const filmDirectorId = enrichedData?.directorId || selectedMovie?.directorId || null;
   const filmGenres = enrichedData?.genres || (selectedMovie?.genre ? selectedMovie.genre.split(',').map(s => s.trim()) : ['Cinema']);
   const filmRuntime = enrichedData?.runtime || selectedMovie?.runtime || selectedMovie?.Runtime;
   const filmOverview = enrichedData?.overview || selectedMovie?.overview || selectedMovie?.Overview;
@@ -784,6 +816,181 @@ export default function QuickLogModal({
   const filmVoteAverage = enrichedData?.voteAverage || selectedMovie?.rating;
   const filmVoteCount = enrichedData?.voteCount;
   const filmCast = enrichedData?.cast || [];
+  const filmTmdbId = enrichedData?.tmdbId || selectedMovie?.tmdbId || (typeof selectedMovie?.id === 'number' ? selectedMovie.id : null);
+
+  // Update browser tab title when modal is open
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevTitle = document.title;
+    if (filmTitle) {
+      document.title = filmYear ? `${filmTitle} (${filmYear}) • Cinefy` : `${filmTitle} • Cinefy`;
+    }
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [isOpen, filmTitle, filmYear]);
+
+  // Reset selectedPerson when switching films
+  useEffect(() => {
+    setSelectedPerson(null);
+    setPersonCreditFilms([]);
+  }, [selectedMovie]);
+
+  // Fetch person filmography credits to match against local diary & watchlist
+  useEffect(() => {
+    if (!selectedPerson?.name) {
+      setPersonCreditFilms([]);
+      setIsLoadingPersonCredits(false);
+      return;
+    }
+    let isMounted = true;
+    setIsLoadingPersonCredits(true);
+    const fetchCredits = selectedPerson.id
+      ? fetchPersonFilmography(selectedPerson.id)
+      : fetchPersonFilmography(selectedPerson.name, selectedPerson.role).then(res => res?.movies || []);
+
+    fetchCredits
+      .then(movies => {
+        if (isMounted) {
+          setPersonCreditFilms(Array.isArray(movies) ? movies : []);
+          setIsLoadingPersonCredits(false);
+        }
+      })
+      .catch(() => {
+        if (isMounted) setIsLoadingPersonCredits(false);
+      });
+    return () => { isMounted = false; };
+  }, [selectedPerson]);
+
+  const personLibraryMatches = useMemo(() => {
+    if (!selectedPerson?.name) return { inDiary: [], onWatchlist: [] };
+    const targetLower = selectedPerson.name.trim().toLowerCase();
+
+    const matchesPerson = (film) => {
+      const dir = (film.director || film.Director || '').toLowerCase();
+      if (dir && dir.split(',').some(d => d.trim() === targetLower)) return true;
+
+      const castField = film.cast || film.actors || film.Actors;
+      if (Array.isArray(castField)) {
+        if (castField.some(c => (typeof c === 'string' ? c : c?.name || '').trim().toLowerCase() === targetLower)) {
+          return true;
+        }
+      } else if (typeof castField === 'string' && castField.toLowerCase().includes(targetLower)) {
+        return true;
+      }
+
+      if (personCreditFilms.length > 0 && personCreditFilms.some(cm => isSameFilm(film, cm))) {
+        return true;
+      }
+      return false;
+    };
+
+    const dedupeFilms = (items) => {
+      const seen = [];
+      for (const item of items) {
+        if (!seen.some(s => isSameFilm(s, item))) {
+          seen.push(item);
+        }
+      }
+      return seen;
+    };
+
+    return {
+      inDiary: dedupeFilms((diary || []).filter(matchesPerson)),
+      onWatchlist: dedupeFilms((watchlist || []).filter(matchesPerson))
+    };
+  }, [selectedPerson, diary, watchlist, personCreditFilms]);
+
+  // Sync Continue Watching state when selectedMovie changes
+  useEffect(() => {
+    autoOpenedReviewRef.current = false;
+    if (!selectedMovie) {
+      setIsPlaying(false);
+      setSavedSeconds(0);
+      return;
+    }
+    let initialSec = Number(selectedMovie.progressSeconds || 0);
+    if (!initialSec && filmTmdbId) {
+      try {
+        const list = JSON.parse(localStorage.getItem('cinefy_continue_watching') || '[]');
+        const found = Array.isArray(list) ? list.find((item) => Number(item.id) === Number(filmTmdbId)) : null;
+        if (found?.progressSeconds) initialSec = Number(found.progressSeconds);
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setSavedSeconds(Math.max(0, Math.floor(initialSec)));
+    setIsPlaying(Boolean(selectedMovie.autoPlay));
+  }, [selectedMovie, filmTmdbId]);
+
+  // Listen to vidy.st postMessage progress updates while player is mounted
+  useEffect(() => {
+    if (!isPlaying || !filmTmdbId) return;
+
+    const handlePlayerMessage = (event) => {
+      if (event.origin && !event.origin.includes('vidy.st')) return;
+
+      let payload = event.data;
+      if (typeof payload === 'string') {
+        try {
+          payload = JSON.parse(payload);
+        } catch {
+          return;
+        }
+      }
+      if (!payload || typeof payload !== 'object') return;
+
+      const dataObj = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+      const rawCurrent = dataObj.currentTime ?? dataObj.time ?? dataObj.progress?.watched ?? payload.currentTime;
+      const rawDuration = dataObj.duration ?? dataObj.progress?.duration ?? payload.duration;
+      const rawProgress = typeof dataObj.progress === 'number' ? dataObj.progress : (typeof payload.progress === 'number' ? payload.progress : null);
+
+      const progressSeconds = Math.max(0, Math.floor(Number(rawCurrent) || 0));
+      const durationSeconds = Math.max(0, Math.floor(Number(rawDuration) || 0));
+
+      if (progressSeconds === 0 && rawProgress === null) return;
+
+      const ratio = durationSeconds > 0
+        ? progressSeconds / durationSeconds
+        : (rawProgress !== null ? (rawProgress > 1 ? rawProgress / 100 : rawProgress) : 0);
+
+      let posterPath = selectedMovie?.poster_path || null;
+      if (!posterPath && typeof filmPoster === 'string' && filmPoster.includes('/t/p/')) {
+        const idx = filmPoster.indexOf('/t/p/');
+        const rest = filmPoster.slice(idx + 5);
+        const slashIdx = rest.indexOf('/');
+        if (slashIdx !== -1) posterPath = rest.slice(slashIdx);
+      }
+
+      try {
+        const existing = JSON.parse(localStorage.getItem('cinefy_continue_watching') || '[]');
+        const list = Array.isArray(existing) ? existing.filter((item) => Number(item.id) !== Number(filmTmdbId)) : [];
+        list.unshift({
+          id: filmTmdbId,
+          title: filmTitle || 'Untitled',
+          poster_path: posterPath,
+          poster: filmPoster || null,
+          release_date: filmYear ? `${filmYear}-01-01` : (selectedMovie?.release_date || ''),
+          progressSeconds,
+          durationSeconds,
+          updatedAt: new Date().toISOString()
+        });
+        localStorage.setItem('cinefy_continue_watching', JSON.stringify(list.slice(0, 20)));
+        window.dispatchEvent(new Event('cinefy:continue-watching-updated'));
+      } catch {
+        // ignore storage errors
+      }
+
+      if (ratio >= 0.85 && movieLogs.length === 0 && !autoOpenedReviewRef.current) {
+        autoOpenedReviewRef.current = true;
+        setWatchDate(new Date().toISOString().split('T')[0]);
+        setIsReviewOpen(true);
+      }
+    };
+
+    window.addEventListener('message', handlePlayerMessage);
+    return () => window.removeEventListener('message', handlePlayerMessage);
+  }, [isPlaying, filmTmdbId, filmTitle, filmPoster, filmYear, selectedMovie, movieLogs.length]);
 
   return createPortal(
     <AnimatePresence>
@@ -1087,6 +1294,17 @@ export default function QuickLogModal({
                   zIndex: 10
                 }}>
                   <div className="film-dossier-grid">
+                    {isPlaying && filmTmdbId && (
+                      <div className="vidy-player-container">
+                        <iframe
+                          src={`https://www.vidy.st/movie/${filmTmdbId}?color=F43F5E&autoplay=true&progress=${savedSeconds}`}
+                          allow="encrypted-media; autoplay *; fullscreen *"
+                          allowFullScreen
+                          className="vidy-player-iframe"
+                          title={`Watch ${filmTitle}`}
+                        />
+                      </div>
+                    )}
                     {/* =========================================================
                         COLUMN 1: POSTER & QUICK METADATA (~190px)
                         ========================================================= */}
@@ -1110,9 +1328,9 @@ export default function QuickLogModal({
 
                       {/* TMDb Community Rating & Specs Pill */}
                       <div style={{
-                        background: 'rgba(255, 255, 255, 0.03)',
-                        border: '1px solid rgba(255, 255, 255, 0.07)',
-                        borderRadius: '8px',
+                        background: 'rgba(255, 255, 255, 0.02)',
+                        border: '1px solid rgba(255, 255, 255, 0.06)',
+                        borderRadius: '6px',
                         padding: '10px 12px',
                         display: 'flex',
                         flexDirection: 'column',
@@ -1120,25 +1338,25 @@ export default function QuickLogModal({
                       }}>
                         {filmVoteAverage > 0 && (
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--accent-gold)', fontWeight: '800', fontSize: '13px' }}>
-                              <Star size={13} fill="currentColor" />
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#cbd5e1', fontWeight: '700', fontSize: '12px' }}>
+                              <Star size={12} fill="#94a3b8" color="#94a3b8" />
                               <span>{filmVoteAverage.toFixed(1)} TMDb</span>
                             </div>
                             {filmVoteCount > 0 && (
-                              <span style={{ fontSize: '11px', color: 'var(--text-dim)' }}>
+                              <span style={{ fontSize: '11px', color: '#64748b' }}>
                                 {filmVoteCount.toLocaleString()} votes
                               </span>
                             )}
                           </div>
                         )}
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                          <Clock size={12} color="var(--text-dim)" />
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#94a3b8' }}>
+                          <Clock size={12} color="#64748b" />
                           <span>{filmYear || 'N/A'}{filmRuntime ? ` • ${filmRuntime} min` : ''}</span>
                         </div>
                       </div>
 
-                      {/* Interactive Genre Badges */}
+                      {/* Interactive Genre Badges - Monochrome Slate */}
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
                         {filmGenres.map((genreName, idx) => (
                           <button
@@ -1146,13 +1364,13 @@ export default function QuickLogModal({
                             type="button"
                             onClick={() => handlePushGenre(genreName)}
                             style={{
-                              background: 'rgba(255, 255, 255, 0.04)',
-                              border: '1px solid rgba(255, 255, 255, 0.09)',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: '1px solid rgba(148, 163, 184, 0.16)',
                               borderRadius: '4px',
                               padding: '4px 8px',
                               fontSize: '11px',
-                              fontWeight: '700',
-                              color: '#cbd5e1',
+                              fontWeight: '600',
+                              color: '#94a3b8',
                               cursor: 'pointer',
                               display: 'flex',
                               alignItems: 'center',
@@ -1160,14 +1378,34 @@ export default function QuickLogModal({
                               transition: 'all 0.15s ease'
                             }}
                             title={`Browse top ${genreName} movies`}
-                            onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'rgba(6, 182, 212, 0.5)'; e.currentTarget.style.color = '#06b6d4'; }}
-                            onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.09)'; e.currentTarget.style.color = '#cbd5e1'; }}
+                            onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'rgba(148, 163, 184, 0.4)'; e.currentTarget.style.color = '#f1f5f9'; }}
+                            onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'rgba(148, 163, 184, 0.16)'; e.currentTarget.style.color = '#94a3b8'; }}
                           >
-                            <Tag size={10} style={{ opacity: 0.7 }} />
+                            <Tag size={10} style={{ opacity: 0.6 }} />
                             <span>{genreName}</span>
                           </button>
                         ))}
                       </div>
+
+                      {filmTmdbId && (
+                        <button
+                          type="button"
+                          className={isPlaying ? 'btn-secondary vidy-toggle-btn active' : 'btn-primary vidy-toggle-btn'}
+                          onClick={() => setIsPlaying((prev) => !prev)}
+                        >
+                          {isPlaying ? (
+                            <>
+                              <X size={14} />
+                              <span>Close Player</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play size={14} fill="currentColor" />
+                              <span>Watch Film</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
 
                     {/* =========================================================
@@ -1177,14 +1415,18 @@ export default function QuickLogModal({
                       {/* Title & Clickable Director / Year */}
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                          <h1 style={{
-                            fontSize: '28px',
-                            fontWeight: '900',
-                            color: '#ffffff',
-                            letterSpacing: '-0.025em',
-                            lineHeight: '1.2',
-                            margin: 0
-                          }}>
+                          <h1
+                            className="film-title-serif"
+                            style={{
+                              fontFamily: '"Georgia", "Cambria", "Times New Roman", Times, serif',
+                              fontSize: '32px',
+                              fontWeight: '700',
+                              color: '#ffffff',
+                              letterSpacing: '-0.015em',
+                              lineHeight: '1.15',
+                              margin: 0
+                            }}
+                          >
                             {filmTitle}
                           </h1>
 
@@ -1193,13 +1435,13 @@ export default function QuickLogModal({
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: '4px',
-                              background: 'rgba(251, 54, 64, 0.14)',
-                              border: '1px solid rgba(251, 54, 64, 0.35)',
-                              color: '#ff5e66',
+                              background: 'rgba(148, 163, 184, 0.12)',
+                              border: '1px solid rgba(148, 163, 184, 0.25)',
+                              color: '#cbd5e1',
                               borderRadius: '4px',
                               padding: '2px 8px',
                               fontSize: '11px',
-                              fontWeight: '800',
+                              fontWeight: '700',
                               textTransform: 'uppercase',
                               letterSpacing: '0.04em'
                             }}>
@@ -1225,12 +1467,12 @@ export default function QuickLogModal({
                             style={{
                               background: 'transparent',
                               border: 'none',
-                              color: '#ffffff',
-                              fontWeight: '800',
+                              color: 'var(--text-secondary)',
+                              fontWeight: '600',
                               padding: 0,
                               cursor: 'pointer',
                               textDecoration: 'underline',
-                              textDecorationColor: 'rgba(255, 255, 255, 0.3)'
+                              textDecorationColor: 'rgba(148, 163, 184, 0.3)'
                             }}
                             title={`Browse best films of ${filmYear}`}
                           >
@@ -1239,21 +1481,22 @@ export default function QuickLogModal({
 
                           {filmDirector && filmDirector !== 'Unknown Director' && (
                             <>
-                              <span>•</span>
-                              <span>Directed by</span>
+                              <span style={{ color: 'var(--text-muted)' }}>•</span>
+                              <span style={{ color: 'var(--text-muted)' }}>Directed by</span>
                               <button
                                 type="button"
-                                onClick={() => handlePushPerson(filmDirector.split(',')[0].trim(), 'Director')}
+                                onClick={() => handleTogglePersonDrawer(filmDirector.split(',')[0].trim(), 'Director', filmDirectorId)}
                                 style={{
                                   background: 'transparent',
                                   border: 'none',
-                                  color: 'var(--accent-ruby)',
-                                  fontWeight: '800',
+                                  color: selectedPerson?.name === filmDirector.split(',')[0].trim() ? 'var(--accent-ruby, #fb3640)' : '#ffffff',
+                                  fontWeight: '600',
                                   padding: 0,
                                   cursor: 'pointer',
-                                  textDecoration: 'underline'
+                                  textDecoration: 'underline',
+                                  textDecorationColor: 'rgba(255, 255, 255, 0.35)'
                                 }}
-                                title={`Explore ${filmDirector}'s Director Filmography`}
+                                title={`Show ${filmDirector}'s films in your Diary & Watchlist`}
                               >
                                 {filmDirector}
                               </button>
@@ -1280,74 +1523,322 @@ export default function QuickLogModal({
 
                       {/* Full Synopsis */}
                       {filmOverview && (
-                        <div style={{
-                          fontSize: '14.5px',
-                          color: '#cbd5e1',
-                          lineHeight: '1.65',
-                          marginTop: '14px',
-                          marginBottom: '20px'
-                        }}>
+                        <div
+                          className="synopsis-editorial"
+                          style={{
+                            fontSize: '15px',
+                            color: '#cbd5e1',
+                            lineHeight: '1.8',
+                            letterSpacing: '0.01em',
+                            marginTop: '16px',
+                            marginBottom: '24px'
+                          }}
+                        >
                           {filmOverview}
                         </div>
                       )}
 
-                      {/* Clickable Cast Chips */}
-                      {filmCast.length > 0 && (
-                        <div style={{ marginTop: '16px', marginBottom: '20px' }}>
+                      {/* Tabbed Section: Top Cast & More Like This */}
+                      {(filmCast.length > 0 || similarMovies.length > 0 || selectedPerson) && (
+                        <div style={{ marginTop: '18px', marginBottom: '22px' }}>
                           <div style={{
-                            fontSize: '11px',
-                            fontWeight: '800',
-                            letterSpacing: '0.08em',
-                            textTransform: 'uppercase',
-                            color: 'var(--text-muted)',
-                            marginBottom: '8px',
                             display: 'flex',
                             alignItems: 'center',
-                            gap: '5px'
+                            gap: '20px',
+                            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+                            marginBottom: '14px',
+                            paddingBottom: '2px'
                           }}>
-                            <Users size={12} />
-                            <span>Top Cast (Click to Explore Filmography)</span>
-                          </div>
-
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                            {filmCast.map((actor, aIdx) => (
+                            {filmCast.length > 0 && (
                               <button
-                                key={aIdx}
                                 type="button"
-                                onClick={() => handlePushPerson(actor, 'Actor')}
+                                onClick={() => setContentTab('cast')}
                                 style={{
-                                  background: 'rgba(255, 255, 255, 0.04)',
-                                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                                  padding: '5px 11px',
-                                  borderRadius: '6px',
-                                  fontSize: '12px',
-                                  fontWeight: '600',
-                                  color: '#e2e8f0',
+                                  background: 'transparent',
+                                  border: 'none',
+                                  borderBottom: contentTab === 'cast' ? '2px solid #ffffff' : '2px solid transparent',
+                                  padding: '0 0 6px 0',
+                                  fontSize: '11.5px',
+                                  fontWeight: '800',
+                                  letterSpacing: '0.08em',
+                                  textTransform: 'uppercase',
+                                  color: contentTab === 'cast' ? '#ffffff' : 'var(--text-muted)',
                                   cursor: 'pointer',
-                                  transition: 'all 0.15s ease',
                                   display: 'flex',
                                   alignItems: 'center',
-                                  gap: '4px'
-                                }}
-                                title={`Explore ${actor}'s filmography`}
-                                onMouseEnter={(e) => {
-                                  e.currentTarget.style.background = 'rgba(251, 54, 64, 0.12)';
-                                  e.currentTarget.style.borderColor = 'var(--accent-ruby)';
-                                  e.currentTarget.style.color = '#ffffff';
-                                }}
-                                onMouseLeave={(e) => {
-                                  e.currentTarget.style.background = 'rgba(255, 255, 255, 0.04)';
-                                  e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)';
-                                  e.currentTarget.style.color = '#e2e8f0';
+                                  gap: '6px',
+                                  transition: 'color 0.15s ease'
                                 }}
                               >
-                                <User size={11} style={{ opacity: 0.6 }} />
-                                <span>{actor}</span>
+                                <Users size={12} />
+                                <span>Top Cast</span>
                               </button>
-                            ))}
+                            )}
+
+                            {similarMovies.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setContentTab('similar')}
+                                style={{
+                                  background: 'transparent',
+                                  border: 'none',
+                                  borderBottom: contentTab === 'similar' ? '2px solid #ffffff' : '2px solid transparent',
+                                  padding: '0 0 6px 0',
+                                  fontSize: '11.5px',
+                                  fontWeight: '800',
+                                  letterSpacing: '0.08em',
+                                  textTransform: 'uppercase',
+                                  color: contentTab === 'similar' ? '#ffffff' : 'var(--text-muted)',
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  transition: 'color 0.15s ease'
+                                }}
+                              >
+                                <Sparkles size={12} />
+                                <span>More Like This</span>
+                              </button>
+                            )}
                           </div>
-                        </div>
-                      )}
+
+                          {/* Tab Content: Cast */}
+                          {contentTab === 'cast' && filmCast.length > 0 && (
+                            <div className="cast-scroll-row">
+                              {filmCast.map((actor, aIdx) => {
+                                const actorName = typeof actor === 'string' ? actor : (actor.name || '');
+                                const characterName = typeof actor === 'object' && actor.character ? actor.character : '';
+                                const rawProfile = typeof actor === 'object' ? actor.profile_path : null;
+                                const profileSrc = rawProfile
+                                  ? (rawProfile.startsWith('http') ? rawProfile : `${TMDB_IMAGE_BASE}${rawProfile}`)
+                                  : null;
+                                return (
+                                  <button
+                                    key={aIdx}
+                                    type="button"
+                                    className={`cast-portrait-card ${selectedPerson?.name === actorName ? 'active' : ''}`}
+                                    onClick={() => handleTogglePersonDrawer(actorName, 'Actor', typeof actor === 'object' ? actor.id : null)}
+                                    title={characterName ? `${actorName} as ${characterName}` : actorName}
+                                  >
+                                    <div className="cast-portrait-avatar">
+                                      {profileSrc ? (
+                                        <img src={profileSrc} alt={actorName} loading="lazy" />
+                                      ) : (
+                                        <span>{getCastInitials(actorName)}</span>
+                                      )}
+                                    </div>
+                                    <span className="cast-portrait-name">{actorName}</span>
+                                    {characterName && (
+                                      <span className="cast-portrait-character">{characterName}</span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Inline Cast & Director Mini-Drawer */}
+                          {contentTab === 'cast' && selectedPerson && (
+                            <div className="person-mini-drawer">
+                              <div className="person-mini-drawer-header">
+                                <div className="person-mini-drawer-title">
+                                  <span>{selectedPerson.name}</span>
+                                  <span className="person-mini-drawer-role">{selectedPerson.role}</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="person-mini-drawer-close"
+                                  onClick={() => setSelectedPerson(null)}
+                                  aria-label="Close person drawer"
+                                  title="Close"
+                                >
+                                  ×
+                                </button>
+                              </div>
+
+                              {isLoadingPersonCredits && personLibraryMatches.inDiary.length === 0 && personLibraryMatches.onWatchlist.length === 0 && personCreditFilms.length === 0 ? (
+                                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                                  Loading filmography...
+                                </div>
+                              ) : (
+                                <>
+                                  {personLibraryMatches.inDiary.length === 0 && personLibraryMatches.onWatchlist.length === 0 ? (
+                                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: personCreditFilms.length > 0 ? '14px' : 0 }}>
+                                      No matching films in your Diary or Watchlist yet.
+                                    </div>
+                                  ) : (
+                                    <div className="person-mini-drawer-groups">
+                                      {personLibraryMatches.inDiary.length > 0 && (
+                                        <div>
+                                          <div className="person-mini-drawer-group-label">
+                                            In Your Diary ({personLibraryMatches.inDiary.length})
+                                          </div>
+                                          <div className="person-mini-drawer-list">
+                                            {personLibraryMatches.inDiary.map((film, idx) => {
+                                              const fTitle = film.title || film.name || film.Name;
+                                              const fYear = film.year || film.Year;
+                                              return (
+                                                <div key={film.id || `${fTitle}-${idx}`} className="person-mini-drawer-item">
+                                                  <div className="person-mini-drawer-film-meta">
+                                                    <span className="person-mini-drawer-film-title">{fTitle}</span>
+                                                    <span className="person-mini-drawer-film-sub">
+                                                      {fYear || 'N/A'}{film.rating ? ` • ★ ${film.rating}` : ''}
+                                                    </span>
+                                                  </div>
+                                                  <button
+                                                    type="button"
+                                                    className="person-mini-drawer-open-btn"
+                                                    onClick={() => handlePushFilm(film)}
+                                                  >
+                                                    Open
+                                                  </button>
+                                                </div>
+                                              );
+                                            })}
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {personLibraryMatches.onWatchlist.length > 0 && (
+                                        <div>
+                                          <div className="person-mini-drawer-group-label">
+                                            On Your Watchlist ({personLibraryMatches.onWatchlist.length})
+                                          </div>
+                                          <div className="person-mini-drawer-list">
+                                            {personLibraryMatches.onWatchlist.map((film, idx) => {
+                                              const fTitle = film.title || film.name || film.Name;
+                                              const fYear = film.year || film.Year;
+                                              return (
+                                                <div key={film.id || `${fTitle}-${idx}`} className="person-mini-drawer-item">
+                                                  <div className="person-mini-drawer-film-meta">
+                                                    <span className="person-mini-drawer-film-title">{fTitle}</span>
+                                                    <span className="person-mini-drawer-film-sub">{fYear || 'N/A'}</span>
+                                                  </div>
+                                                  <button
+                                                    type="button"
+                                                    className="person-mini-drawer-open-btn"
+                                                    onClick={() => handlePushFilm(film)}
+                                                  >
+                                                    Log
+                                                  </button>
+                                                </div>
+                                              );
+                                            })}
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {personCreditFilms.length > 0 && (
+                                    <div className="person-filmography-section">
+                                      <div className="person-mini-drawer-group-label">
+                                        Full Filmography ({personCreditFilms.length})
+                                      </div>
+                                      <div className="person-filmography-strip">
+                                        {personCreditFilms.map((film) => {
+                                          const fYear = film.year || (film.release_date ? parseInt(film.release_date.split('-')[0], 10) : null);
+                                          const posterSrc = film.posterUrl || film.poster || (film.poster_path ? `${TMDB_IMAGE_BASE}${film.poster_path}` : null);
+                                          const roleLabel = film.character || film.job || '';
+                                          return (
+                                            <button
+                                              key={film.id}
+                                              type="button"
+                                              className="person-filmography-card"
+                                              onClick={() => handlePushFilm({
+                                                id: film.id,
+                                                tmdbId: film.id,
+                                                title: film.title,
+                                                name: film.title,
+                                                year: fYear,
+                                                poster: posterSrc,
+                                                posterUrl: posterSrc,
+                                                rating: film.vote_average || 0
+                                              })}
+                                              title={roleLabel ? `${film.title}${fYear ? ` (${fYear})` : ''} — ${roleLabel}` : `${film.title}${fYear ? ` (${fYear})` : ''}`}
+                                            >
+                                              <div className="person-filmography-poster">
+                                                <PosterImage
+                                                  src={posterSrc}
+                                                  name={film.title}
+                                                  year={fYear}
+                                                />
+                                              </div>
+                                              <span className="person-filmography-title">{film.title}</span>
+                                              <span className="person-filmography-sub">
+                                                {fYear || 'N/A'}{film.vote_average ? ` • ★ ${film.vote_average}` : ''}
+                                              </span>
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          )}
+
+                        {/* Tab Content: Similar Movies */}
+                        {contentTab === 'similar' && similarMovies.length > 0 && (
+                          <div style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fill, minmax(105px, 1fr))',
+                            gap: '12px'
+                          }}>
+                            {similarMovies.slice(0, 6).map((sim) => {
+                              const isSimLogged = (diary || []).some(d => isSameFilm(d, sim));
+
+                              return (
+                                <div
+                                  key={sim.id}
+                                  onClick={() => handlePushFilm(sim)}
+                                  style={{
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '6px'
+                                  }}
+                                  title={`Explore ${sim.title}`}
+                                >
+                                  <div style={{
+                                    width: '100%',
+                                    aspectRatio: '2 / 3',
+                                    borderRadius: '4px',
+                                    overflow: 'hidden',
+                                    background: '#090d14',
+                                    border: isSimLogged ? '1px solid rgba(148, 163, 184, 0.4)' : '1px solid rgba(255, 255, 255, 0.08)',
+                                    boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
+                                    transition: 'transform 0.15s ease'
+                                  }}>
+                                    <PosterImage
+                                      src={sim.posterUrl || sim.poster}
+                                      name={sim.title}
+                                      year={sim.year}
+                                    />
+                                  </div>
+                                  <div>
+                                    <div style={{
+                                      fontSize: '11.5px',
+                                      fontWeight: '700',
+                                      color: '#ffffff',
+                                      whiteSpace: 'nowrap',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis'
+                                    }}>
+                                      {sim.title}
+                                    </div>
+                                    <div style={{ fontSize: '10.5px', color: '#64748b' }}>
+                                      {sim.year || 'N/A'}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                       {/* Complete Screening History List */}
                       {sortedLogs.length > 0 && (
@@ -1495,81 +1986,6 @@ export default function QuickLogModal({
                         </div>
                       )}
 
-                      {/* "More Like This" Recommendations Rail */}
-                      {similarMovies.length > 0 && (
-                        <div style={{ marginTop: '24px', paddingTop: '18px', borderTop: '1px solid rgba(255, 255, 255, 0.07)' }}>
-                          <div style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            fontSize: '11.5px',
-                            fontWeight: '800',
-                            letterSpacing: '0.08em',
-                            textTransform: 'uppercase',
-                            color: 'var(--text-muted)',
-                            marginBottom: '12px'
-                          }}>
-                            <Sparkles size={13} style={{ color: 'var(--accent-ruby)' }} />
-                            <span>More Like This</span>
-                          </div>
-
-                          <div style={{
-                            display: 'grid',
-                            gridTemplateColumns: 'repeat(auto-fill, minmax(105px, 1fr))',
-                            gap: '12px'
-                          }}>
-                            {similarMovies.slice(0, 6).map((sim) => {
-                              const isSimLogged = (diary || []).some(d => isSameFilm(d, sim));
-
-                              return (
-                                <div
-                                  key={sim.id}
-                                  onClick={() => handlePushFilm(sim)}
-                                  style={{
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: '6px'
-                                  }}
-                                  title={`Explore ${sim.title}`}
-                                >
-                                  <div style={{
-                                    width: '100%',
-                                    aspectRatio: '2 / 3',
-                                    borderRadius: '6px',
-                                    overflow: 'hidden',
-                                    background: '#090d14',
-                                    border: isSimLogged ? '1px solid rgba(251, 54, 64, 0.4)' : '1px solid rgba(255, 255, 255, 0.08)',
-                                    boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
-                                    transition: 'transform 0.15s ease'
-                                  }}>
-                                    <PosterImage
-                                      src={sim.posterUrl || sim.poster}
-                                      name={sim.title}
-                                      year={sim.year}
-                                    />
-                                  </div>
-                                  <div>
-                                    <div style={{
-                                      fontSize: '11.5px',
-                                      fontWeight: '700',
-                                      color: '#ffffff',
-                                      whiteSpace: 'nowrap',
-                                      overflow: 'hidden',
-                                      textOverflow: 'ellipsis'
-                                    }}>
-                                      {sim.title}
-                                    </div>
-                                    <div style={{ fontSize: '10.5px', color: 'var(--text-dim)' }}>
-                                      {sim.year || 'N/A'}
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
                     </div>
 
                     {/* =========================================================
@@ -1578,14 +1994,15 @@ export default function QuickLogModal({
                     <form 
                       onSubmit={handleSubmit}
                       style={{
-                        background: '#090c13',
+                        background: 'rgba(255, 255, 255, 0.03)',
                         border: '1px solid rgba(255, 255, 255, 0.08)',
-                        borderRadius: '10px',
-                        padding: '18px',
+                        borderRadius: '12px',
+                        padding: '16px',
+                        backdropFilter: 'blur(12px)',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '16px',
-                        boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+                        gap: '14px',
+                        boxShadow: 'none',
                         height: 'fit-content'
                       }}
                     >
@@ -1595,7 +2012,7 @@ export default function QuickLogModal({
                         gridTemplateColumns: 'repeat(3, 1fr)',
                         gap: '8px',
                         paddingBottom: '12px',
-                        borderBottom: '1px solid rgba(255, 255, 255, 0.07)'
+                        borderBottom: '1px solid rgba(255, 255, 255, 0.08)'
                       }}>
                         {/* 1. Logged Toggle */}
                         <div
@@ -1606,8 +2023,8 @@ export default function QuickLogModal({
                             gap: '4px',
                             padding: '8px 4px',
                             borderRadius: '6px',
-                            background: isLogged ? 'rgba(16, 185, 129, 0.15)' : 'rgba(255, 255, 255, 0.03)',
-                            border: `1px solid ${isLogged ? 'rgba(16, 185, 129, 0.4)' : 'rgba(255, 255, 255, 0.06)'}`,
+                            background: isLogged ? 'rgba(16, 185, 129, 0.12)' : 'rgba(255, 255, 255, 0.03)',
+                            border: `1px solid ${isLogged ? 'rgba(16, 185, 129, 0.35)' : 'rgba(255, 255, 255, 0.06)'}`,
                             color: isLogged ? '#10b981' : 'var(--text-muted)',
                             userSelect: 'none'
                           }}
@@ -1630,8 +2047,8 @@ export default function QuickLogModal({
                             gap: '4px',
                             padding: '8px 4px',
                             borderRadius: '6px',
-                            background: isFavorite ? 'rgba(244, 63, 94, 0.15)' : 'rgba(255, 255, 255, 0.03)',
-                            border: `1px solid ${isFavorite ? 'rgba(244, 63, 94, 0.4)' : 'rgba(255, 255, 255, 0.06)'}`,
+                            background: isFavorite ? 'rgba(244, 63, 94, 0.12)' : 'rgba(255, 255, 255, 0.03)',
+                            border: `1px solid ${isFavorite ? 'rgba(244, 63, 94, 0.35)' : 'rgba(255, 255, 255, 0.06)'}`,
                             color: isFavorite ? '#fb7185' : 'var(--text-muted)',
                             cursor: 'pointer',
                             transition: 'all 0.15s ease'
@@ -1653,8 +2070,8 @@ export default function QuickLogModal({
                             gap: '4px',
                             padding: '8px 4px',
                             borderRadius: '6px',
-                            background: inWatchlist ? 'rgba(6, 182, 212, 0.15)' : 'rgba(255, 255, 255, 0.03)',
-                            border: `1px solid ${inWatchlist ? 'rgba(6, 182, 212, 0.4)' : 'rgba(255, 255, 255, 0.06)'}`,
+                            background: inWatchlist ? 'rgba(6, 182, 212, 0.12)' : 'rgba(255, 255, 255, 0.03)',
+                            border: `1px solid ${inWatchlist ? 'rgba(6, 182, 212, 0.35)' : 'rgba(255, 255, 255, 0.06)'}`,
                             color: inWatchlist ? '#06b6d4' : 'var(--text-muted)',
                             cursor: 'pointer',
                             transition: 'all 0.15s ease'
@@ -1668,21 +2085,20 @@ export default function QuickLogModal({
                         </button>
                       </div>
 
-                      {/* Mode Indicator: Edit Screening vs Log New Screening */}
-                      <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '6px 10px',
-                        borderRadius: '6px',
-                        background: isEditing ? 'rgba(251, 54, 64, 0.12)' : 'rgba(255, 255, 255, 0.03)',
-                        border: `1px solid ${isEditing ? 'rgba(251, 54, 64, 0.3)' : 'rgba(255, 255, 255, 0.06)'}`
-                      }}>
-                        <div style={{ fontSize: '11.5px', fontWeight: '800', color: isEditing ? '#ff5e66' : '#ffffff' }}>
-                          {isEditing ? `Editing Log (${formatLogDate(watchDate)})` : movieLogs.length > 0 ? 'Log Another Screening (Rewatch)' : 'Log First Screening'}
-                        </div>
-
-                        {isEditing && (
+                      {/* Mode Indicator (when editing a log) */}
+                      {isEditing && (
+                        <div style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '6px 10px',
+                          borderRadius: '6px',
+                          background: 'rgba(251, 54, 64, 0.08)',
+                          border: '1px solid rgba(251, 54, 64, 0.25)'
+                        }}>
+                          <div style={{ fontSize: '11px', fontWeight: '700', color: '#ff5e66' }}>
+                            Editing Log ({formatLogDate(watchDate)})
+                          </div>
                           <button
                             type="button"
                             onClick={handleSwitchToNewScreening}
@@ -1700,13 +2116,13 @@ export default function QuickLogModal({
                           >
                             + New Log
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      )}
 
                       {/* Rating Selector */}
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                          <label className="form-label" style={{ margin: 0, fontSize: '11.5px' }}>Rate Screening</label>
+                          <label className="form-label" style={{ margin: 0, fontSize: '11.5px', color: 'var(--text-muted)' }}>Rate Screening</label>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             {rating !== null && rating > 0 && (
                               <button
@@ -1756,84 +2172,124 @@ export default function QuickLogModal({
                         />
                       </div>
 
-                      {/* Watch Date */}
-                      <div className="form-group" style={{ margin: 0 }}>
-                        <label className="form-label" style={{ marginBottom: '4px', fontSize: '11.5px' }}>Watch Date</label>
-                        <input
-                          type="date"
-                          className="form-input"
-                          style={{ height: '38px', fontSize: '13px' }}
-                          value={watchDate}
-                          onChange={(e) => setWatchDate(e.target.value)}
-                          required
-                        />
-                      </div>
-
-                      {/* Rewatch Toggle Option */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <input
-                          type="checkbox"
-                          id="rewatch-toggle"
-                          checked={isRewatch}
-                          onChange={(e) => setIsRewatch(e.target.checked)}
-                          style={{ accentColor: 'var(--accent-ruby)', cursor: 'pointer' }}
-                        />
-                        <label 
-                          htmlFor="rewatch-toggle" 
-                          style={{ fontSize: '12px', color: isRewatch ? '#ffffff' : 'var(--text-secondary)', cursor: 'pointer', fontWeight: '600' }}
-                        >
-                          Mark as rewatch / repeated screening
-                        </label>
-                      </div>
-
-                      {/* Review & Notes */}
-                      <div className="form-group" style={{ margin: 0 }}>
-                        <label className="form-label" style={{ marginBottom: '4px', fontSize: '11.5px' }}>Review & Notes (Optional)</label>
-                        <textarea
-                          className="form-textarea"
-                          rows="3"
+                      {/* Log / Review Collapsible Toggle Button */}
+                      <button
+                        type="button"
+                        onClick={() => setIsReviewOpen(prev => !prev)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          background: isReviewOpen ? 'rgba(255, 255, 255, 0.06)' : 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(148, 163, 184, 0.16)',
+                          borderRadius: '6px',
+                          padding: '9px 12px',
+                          color: isReviewOpen ? '#ffffff' : 'var(--text-secondary)',
+                          fontSize: '12px',
+                          fontWeight: '700',
+                          cursor: 'pointer',
+                          transition: 'all 0.15s ease'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                          <Edit3 size={13} style={{ color: isReviewOpen ? '#ffffff' : 'var(--text-dim)' }} />
+                          <span>Log / Review</span>
+                        </div>
+                        <ChevronDown 
+                          size={14} 
                           style={{
-                            minHeight: '74px',
-                            padding: '8px 10px',
-                            lineHeight: '1.45',
-                            fontSize: '13px'
-                          }}
-                          placeholder="Cinematography, mood, personal highlights..."
-                          value={review}
-                          onChange={(e) => setReview(e.target.value)}
+                            transition: 'transform 0.2s ease',
+                            transform: isReviewOpen ? 'rotate(180deg)' : 'rotate(0deg)'
+                          }} 
                         />
-                      </div>
+                      </button>
 
-                      {/* Action Buttons */}
+                      {/* Collapsible Section: Watch Date, Rewatch Checkbox, Review Textarea */}
+                      {isReviewOpen && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', paddingTop: '2px' }}>
+                          {/* Watch Date */}
+                          <div className="form-group" style={{ margin: 0 }}>
+                            <label className="form-label" style={{ marginBottom: '4px', fontSize: '11px', color: 'var(--text-muted)' }}>Watch Date</label>
+                            <input
+                              type="date"
+                              className="form-input"
+                              style={{ height: '36px', fontSize: '12.5px', background: 'rgba(255, 255, 255, 0.04)' }}
+                              value={watchDate}
+                              onChange={(e) => setWatchDate(e.target.value)}
+                              required
+                            />
+                          </div>
+
+                          {/* Rewatch Toggle Option */}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <input
+                              type="checkbox"
+                              id="rewatch-toggle"
+                              checked={isRewatch}
+                              onChange={(e) => setIsRewatch(e.target.checked)}
+                              style={{ accentColor: '#94a3b8', cursor: 'pointer' }}
+                            />
+                            <label 
+                              htmlFor="rewatch-toggle" 
+                              style={{ fontSize: '11.5px', color: isRewatch ? '#ffffff' : 'var(--text-secondary)', cursor: 'pointer', fontWeight: '500' }}
+                            >
+                              I've seen this film before
+                            </label>
+                          </div>
+
+                          {/* Review & Notes */}
+                          <div className="form-group" style={{ margin: 0 }}>
+                            <label className="form-label" style={{ marginBottom: '4px', fontSize: '11px', color: 'var(--text-muted)' }}>Review (Optional)</label>
+                            <textarea
+                              className="form-textarea"
+                              rows="3"
+                              style={{
+                                minHeight: '74px',
+                                padding: '8px 10px',
+                                lineHeight: '1.45',
+                                fontSize: '12.5px',
+                                background: 'rgba(255, 255, 255, 0.04)'
+                              }}
+                              placeholder="Write a review..."
+                              value={review}
+                              onChange={(e) => setReview(e.target.value)}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Single Primary CTA Button */}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
-                        <button
-                          type="submit"
-                          className="btn-primary"
-                          style={{
-                            width: '100%',
-                            height: '42px',
-                            fontSize: '13.5px',
-                            background: savedSuccess ? '#10b981' : 'var(--accent-ruby)'
-                          }}
-                        >
-                          {savedSuccess ? (
-                            <>
-                              <Check size={15} />
-                              <span>{isEditing ? 'Screening Updated!' : 'Screening Logged!'}</span>
-                            </>
-                          ) : isEditing ? (
-                            <>
-                              <Check size={15} />
-                              <span>Update This Screening</span>
-                            </>
-                          ) : (
-                            <>
-                              <Plus size={15} strokeWidth={3} />
-                              <span>{movieLogs.length > 0 ? 'Log Another Screening' : 'Log This Film'}</span>
-                            </>
-                          )}
-                        </button>
-
+                      <button
+                        type="submit"
+                        className="btn-primary"
+                        style={{
+                          width: '100%',
+                          height: '40px',
+                          fontSize: '13px',
+                          fontWeight: '700',
+                          letterSpacing: '0.02em',
+                          background: savedSuccess ? '#10b981' : 'var(--accent-ruby)',
+                          borderRadius: '6px'
+                        }}
+                      >
+                        {savedSuccess ? (
+                          <>
+                            <Check size={15} />
+                            <span>{isEditing ? 'Saved!' : 'Logged!'}</span>
+                          </>
+                        ) : isEditing ? (
+                          <>
+                            <Check size={15} />
+                            <span>Update Screening</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus size={15} strokeWidth={2.5} />
+                            <span>{movieLogs.length > 0 ? 'Log Again' : 'Log Film'}</span>
+                          </>
+                        )}
+                      </button>
                         {/* Delete Log Option (if editing a specific screening) */}
                         {isEditing ? (
                           !confirmDelete ? (
@@ -1923,6 +2379,26 @@ export default function QuickLogModal({
                             Find Another Film
                           </button>
                         )}
+                      </div>
+
+                      {/* Structured Facts */}
+                      <div className="dossier-facts-list">
+                        <div className="dossier-fact-row">
+                          <span className="dossier-fact-label">Director</span>
+                          <span className="dossier-fact-value">{filmDirector || 'Unknown'}</span>
+                        </div>
+                        <div className="dossier-fact-row">
+                          <span className="dossier-fact-label">Runtime</span>
+                          <span className="dossier-fact-value">{filmRuntime ? `${filmRuntime} min` : 'N/A'}</span>
+                        </div>
+                        <div className="dossier-fact-row">
+                          <span className="dossier-fact-label">Release</span>
+                          <span className="dossier-fact-value">{filmYear || 'N/A'}</span>
+                        </div>
+                        <div className="dossier-fact-row">
+                          <span className="dossier-fact-label">Genres</span>
+                          <span className="dossier-fact-value">{filmGenres.join(', ')}</span>
+                        </div>
                       </div>
                     </form>
                   </div>

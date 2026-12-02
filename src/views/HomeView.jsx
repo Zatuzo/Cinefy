@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import MovieCard from '../components/MovieCard';
 import PosterImage from '../components/PosterImage';
 import { fetchMovieMetadataByName } from '../services/tmdb';
-import { ChevronRight, ChevronLeft, Sparkles, Dices, Plus, Bookmark, Compass, TrendingUp, Star, Film } from 'lucide-react';
+import { ChevronRight, ChevronLeft, Sparkles, Dices, Plus, Bookmark, Compass, TrendingUp, Star, Film, RefreshCw, Play } from 'lucide-react';
 
 // Deterministic daily index based on date string (YYYY-MM-DD)
 function getDailyIndex(length) {
@@ -83,7 +83,16 @@ function ScrollableRail({ children }) {
   );
 }
 
-export default function HomeView({ diary = [], watchlist = [], onSelectMovie, onNavigate }) {
+export default function HomeView({
+  diary = [],
+  watchlist = [],
+  libraryMode = 'demo',
+  onOpenUpload,
+  onLoadDemoProfile,
+  onClearLocalData,
+  onSelectMovie,
+  onNavigate
+}) {
   // Daily Watchlist Spotlight State
   const initialIndex = useMemo(() => getDailyIndex(watchlist.length), [watchlist.length]);
   const [dailyIndex, setDailyIndex] = useState(initialIndex);
@@ -143,10 +152,45 @@ export default function HomeView({ diary = [], watchlist = [], onSelectMovie, on
         unique.push(film);
       }
     }
-    return unique.slice(0, 8);
+    return unique.slice(0, 12);
   }, [diary]);
 
-  // 5-Star Masterpieces - Preview of top 8 unique strictly 5.0 rating films
+  // Continue Watching Rail - read cinefy_continue_watching, filter >= 90% or already logged
+  const [continueWatchingVersion, setContinueWatchingVersion] = useState(0);
+  useEffect(() => {
+    const refresh = () => setContinueWatchingVersion((v) => v + 1);
+    window.addEventListener('cinefy:continue-watching-updated', refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('cinefy:continue-watching-updated', refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
+
+  const continueWatchingItems = useMemo(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('cinefy_continue_watching') || '[]');
+      if (!Array.isArray(raw)) return [];
+      const loggedTitles = new Set(
+        (diary || []).map((d) => (d.name || d.title || d.Name || '').toLowerCase().trim()).filter(Boolean)
+      );
+      const loggedIds = new Set(
+        (diary || []).map((d) => Number(d.tmdbId || d.id)).filter((n) => Number.isFinite(n) && n > 0)
+      );
+      return raw.filter((item) => {
+        if (!item || !item.id) return false;
+        const pct = item.durationSeconds > 0 ? item.progressSeconds / item.durationSeconds : 0;
+        if (pct >= 0.9) return false;
+        const t = (item.title || '').toLowerCase().trim();
+        if (loggedIds.has(Number(item.id)) || (t && loggedTitles.has(t))) return false;
+        return true;
+      });
+    } catch {
+      return [];
+    }
+  }, [diary, continueWatchingVersion]);
+
+  // 5-Star Masterpieces - Preview of top unique strictly 5.0 rating films
   const topRatedFilms = useMemo(() => {
     const perfectFilms = diary.filter(f => Number(f.rating || f.Rating) === 5);
     const seen = new Set();
@@ -161,10 +205,13 @@ export default function HomeView({ diary = [], watchlist = [], onSelectMovie, on
         unique.push(film);
       }
     }
-    return unique.slice(0, 8);
+    return unique.slice(0, 12);
   }, [diary]);
 
-  // Watchlist Queue - Preview of top 8 unique unwatched gems
+  // Watchlist Queue - Dynamic randomized selection of unwatched gems with refresh capability
+  const [watchlistSeed, setWatchlistSeed] = useState(0);
+  const [isRefreshingWatchlist, setIsRefreshingWatchlist] = useState(false);
+
   const watchlistQueue = useMemo(() => {
     const seen = new Set();
     const unique = [];
@@ -178,8 +225,32 @@ export default function HomeView({ diary = [], watchlist = [], onSelectMovie, on
         unique.push(film);
       }
     }
-    return unique.slice(0, 8);
-  }, [watchlist]);
+
+    if (unique.length <= 12) {
+      return unique;
+    }
+
+    // Seeded Fisher-Yates shuffle for deterministic, pure memoization
+    const shuffled = [...unique];
+    let seed = watchlistSeed + 1;
+    const pseudoRandom = () => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(pseudoRandom() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    return shuffled.slice(0, 12);
+  }, [watchlist, watchlistSeed]);
+
+  const handleRefreshWatchlist = () => {
+    setIsRefreshingWatchlist(true);
+    setWatchlistSeed(prev => prev + 1);
+    setTimeout(() => {
+      setIsRefreshingWatchlist(false);
+    }, 450);
+  };
 
   // 2. Taste Intelligence Micro-Ribbon Calculations
   const monthlyMetrics = useMemo(() => {
@@ -248,6 +319,50 @@ export default function HomeView({ diary = [], watchlist = [], onSelectMovie, on
 
   return (
     <div>
+      {libraryMode !== 'user' && (
+        <div className="onboarding-banner">
+          <div className="onboarding-banner-text">
+            <span className="onboarding-banner-badge">
+              {libraryMode === 'demo' ? 'Demo Preview' : 'Empty Library'}
+            </span>
+            <span>
+              {libraryMode === 'demo'
+                ? 'Exploring a sample Letterboxd diary & watchlist.'
+                : 'Start logging films or import your Letterboxd export.'}
+            </span>
+          </div>
+          <div className="onboarding-banner-actions">
+            {onOpenUpload && (
+              <button
+                type="button"
+                className="onboarding-btn-primary"
+                onClick={onOpenUpload}
+              >
+                Import Letterboxd ZIP/CSV
+              </button>
+            )}
+            {libraryMode === 'demo' && onClearLocalData && (
+              <button
+                type="button"
+                className="onboarding-btn-secondary"
+                onClick={onClearLocalData}
+              >
+                Start Fresh
+              </button>
+            )}
+            {libraryMode === 'empty' && onLoadDemoProfile && (
+              <button
+                type="button"
+                className="onboarding-btn-secondary"
+                onClick={onLoadDemoProfile}
+              >
+                Load Demo Diary
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 1. Daily Watchlist Spotlight Hero Section */}
       {dailyFilm ? (() => {
         const filmTitle = spotlightMeta?.title || dailyFilm.name || dailyFilm.Name || dailyFilm.title;
@@ -425,11 +540,11 @@ export default function HomeView({ diary = [], watchlist = [], onSelectMovie, on
           <Bookmark size={32} style={{ color: 'var(--accent-cyan)' }} />
           <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#ffffff' }}>Your Watchlist is empty</h3>
           <p style={{ fontSize: '13px', color: 'var(--text-secondary)', maxWidth: '440px', lineHeight: '1.5' }}>
-            Queue films from your backlog or use our AI Vibe Search to discover your next favorite cinema screening.
+            Queue films from your backlog or use discovery mixes to queue your next favorite cinema screening.
           </p>
-          <button className="btn-primary" onClick={() => onNavigate('semantic')} style={{ marginTop: '8px' }}>
-            <Compass size={15} />
-            <span>Explore Vibe Search</span>
+          <button className="btn-primary" onClick={() => onNavigate('watchlist')} style={{ marginTop: '8px' }}>
+            <Bookmark size={15} />
+            <span>Open Watchlist</span>
           </button>
         </div>
       )}
@@ -517,6 +632,59 @@ export default function HomeView({ diary = [], watchlist = [], onSelectMovie, on
         </ScrollableRail>
       </div>
 
+      {/* 3.5 Continue Watching Rail */}
+      {continueWatchingItems.length > 0 && (
+        <div className="section-container">
+          <div className="section-header">
+            <div>
+              <h2 className="section-title">Continue Watching</h2>
+              <p className="section-subtitle">Pick up right where you paused.</p>
+            </div>
+          </div>
+
+          <ScrollableRail>
+            {continueWatchingItems.map((item) => {
+              const pct = item.durationSeconds > 0
+                ? Math.min(100, Math.max(4, Math.round((item.progressSeconds / item.durationSeconds) * 100)))
+                : 15;
+              const year = item.release_date ? parseInt(item.release_date.split('-')[0], 10) : null;
+              const posterUrl = item.poster || (item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : null);
+
+              return (
+                <div
+                  key={item.id}
+                  className="continue-watching-card"
+                  onClick={() => onSelectMovie && onSelectMovie({
+                    id: item.id,
+                    tmdbId: item.id,
+                    title: item.title,
+                    name: item.title,
+                    year,
+                    poster: posterUrl,
+                    posterUrl,
+                    progressSeconds: item.progressSeconds,
+                    autoPlay: true
+                  })}
+                  role="button"
+                  tabIndex={0}
+                >
+                  <div className="continue-watching-poster">
+                    <PosterImage src={posterUrl} name={item.title} year={year} />
+                    <div className="continue-watching-play-badge">
+                      <Play size={12} fill="currentColor" />
+                    </div>
+                    <div className="continue-watching-progress-track">
+                      <div className="continue-watching-progress-fill" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                  <div className="continue-watching-title">{item.title}</div>
+                </div>
+              );
+            })}
+          </ScrollableRail>
+        </div>
+      )}
+
       {/* 4. Watchlist Queue with Scroll Arrows */}
       {watchlistQueue.length > 0 && (
         <div className="section-container">
@@ -525,13 +693,30 @@ export default function HomeView({ diary = [], watchlist = [], onSelectMovie, on
               <h2 className="section-title">From Your Watchlist</h2>
               <p className="section-subtitle">Unwatched gems queued for your next screening.</p>
             </div>
-            <button
-              className="btn-secondary"
-              onClick={() => onNavigate('semantic')}
-            >
-              <span>Full Watchlist</span>
-              <ChevronRight size={14} />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <button
+                className="btn-secondary"
+                onClick={handleRefreshWatchlist}
+                title="Shuffle and show new films from your watchlist"
+                aria-label="Refresh Watchlist films"
+              >
+                <RefreshCw
+                  size={14}
+                  style={{
+                    transition: 'transform 0.45s cubic-bezier(0.4, 0, 0.2, 1)',
+                    transform: isRefreshingWatchlist ? 'rotate(180deg)' : 'rotate(0deg)'
+                  }}
+                />
+                <span>Refresh</span>
+              </button>
+              <button
+                className="btn-secondary"
+                onClick={() => onNavigate('watchlist')}
+              >
+                <span>Full Watchlist</span>
+                <ChevronRight size={14} />
+              </button>
+            </div>
           </div>
 
           <ScrollableRail>

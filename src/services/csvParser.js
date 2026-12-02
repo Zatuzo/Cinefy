@@ -2,25 +2,68 @@
 import { fetchMovieMetadataByName } from './tmdb';
 
 export function parseCSVText(csvText) {
-  const lines = csvText.split(/\r?\n/).filter(line => line.trim().length > 0);
-  if (lines.length === 0) return [];
+  if (!csvText || typeof csvText !== 'string') return [];
+
+  const parsedRows = [];
+  let currentRow = [];
+  let currentField = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < csvText.length; i++) {
+    const char = csvText[i];
+
+    if (inQuotes) {
+      if (char === '"') {
+        if (csvText[i + 1] === '"') {
+          currentField += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        currentField += char;
+      }
+    } else if (char === '"') {
+      inQuotes = true;
+    } else if (char === ',') {
+      currentRow.push(currentField);
+      currentField = '';
+    } else if (char === '\r' || char === '\n') {
+      if (char === '\r' && csvText[i + 1] === '\n') {
+        i++;
+      }
+      currentRow.push(currentField);
+      if (currentRow.some(cell => cell.trim().length > 0)) {
+        parsedRows.push(currentRow);
+      }
+      currentRow = [];
+      currentField = '';
+    } else {
+      currentField += char;
+    }
+  }
+
+  currentRow.push(currentField);
+  if (currentRow.some(cell => cell.trim().length > 0)) {
+    parsedRows.push(currentRow);
+  }
+
+  if (parsedRows.length === 0) return [];
 
   // Find header line
   let headerIndex = 0;
-  for (let i = 0; i < Math.min(10, lines.length); i++) {
-    const lower = lines[i].toLowerCase();
+  for (let i = 0; i < Math.min(10, parsedRows.length); i++) {
+    const lower = parsedRows[i].join(',').toLowerCase();
     if (lower.includes('name') || lower.includes('watched date') || lower.includes('rating') || lower.includes('uri')) {
       headerIndex = i;
       break;
     }
   }
 
-  const rawHeaders = splitCSVLine(lines[headerIndex]);
-  const headers = rawHeaders.map(h => h.trim());
-
+  const headers = parsedRows[headerIndex].map(h => h.trim());
   const rows = [];
-  for (let i = headerIndex + 1; i < lines.length; i++) {
-    const values = splitCSVLine(lines[i]);
+  for (let i = headerIndex + 1; i < parsedRows.length; i++) {
+    const values = parsedRows[i];
     if (values.length >= headers.length - 2) {
       const obj = {};
       headers.forEach((h, idx) => {
@@ -30,26 +73,6 @@ export function parseCSVText(csvText) {
     }
   }
   return rows;
-}
-
-function splitCSVLine(line) {
-  const result = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
-    if (char === '"' || char === "'") {
-      inQuotes = !inQuotes;
-    } else if (char === ',' && !inQuotes) {
-      result.push(current);
-      current = '';
-    } else {
-      current += char;
-    }
-  }
-  result.push(current);
-  return result;
 }
 
 export async function processLetterboxdFiles(files, onProgress) {

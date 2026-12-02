@@ -2,6 +2,7 @@
 import { TMDB_API_KEY, TMDB_BASE_URL, TMDB_IMAGE_BASE } from '../config';
 
 const CACHE_KEY = 'cinefy_tmdb_cache_v2';
+const personFilmographyCache = new Map();
 
 const GENRE_ID_MAP = {
   'Action': 28,
@@ -41,15 +42,24 @@ function setCache(cache) {
   }
 }
 
-export async function searchTMDbMovies(query) {
-  if (!query || !query.trim() || !TMDB_API_KEY) return [];
+export function sanitizeTitle(title) {
+  if (typeof title !== 'string') return '';
+  return title
+    .replace(/,\s*\d{4}\s*,\s*https?:\/\/.*$/i, '')
+    .replace(/^"(.*)"$/, '$1')
+    .trim();
+}
 
-  const cacheKey = `search_${query.trim().toLowerCase()}`;
+export async function searchTMDbMovies(query) {
+  const cleanQuery = sanitizeTitle(query);
+  if (!cleanQuery || !TMDB_API_KEY) return [];
+
+  const cacheKey = `search_${cleanQuery.toLowerCase()}`;
   const cache = getCache();
   if (cache[cacheKey]) return cache[cacheKey];
 
   try {
-    const url = `${TMDB_BASE_URL}/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(query.trim())}&include_adult=false`;
+    const url = `${TMDB_BASE_URL}/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(cleanQuery)}&include_adult=false`;
     const res = await fetch(url);
     if (!res.ok) return [];
     const data = await res.json();
@@ -76,17 +86,18 @@ export async function searchTMDbMovies(query) {
 }
 
 export async function fetchMovieMetadataByName(name, year) {
-  if (!name || !TMDB_API_KEY) {
+  const sanitized = sanitizeTitle(name);
+  if (!sanitized || !TMDB_API_KEY) {
     return { director: '', genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [] };
   }
 
-  const cleanName = name.trim().toLowerCase();
+  const cleanName = sanitized.toLowerCase();
   const cacheKey = `dossier_meta_${cleanName}_${year || ''}`;
   const cache = getCache();
   if (cache[cacheKey]) return cache[cacheKey];
 
   try {
-    let url = `${TMDB_BASE_URL}/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(name.trim())}`;
+    let url = `${TMDB_BASE_URL}/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(sanitized)}`;
     if (year) url += `&year=${year}`;
     
     const res = await fetch(url);
@@ -102,14 +113,21 @@ export async function fetchMovieMetadataByName(name, year) {
     const detailData = await detailRes.json();
 
     const crew = detailData.credits?.crew || [];
-    const directors = crew.filter(c => c.job === 'Director').map(c => c.name);
+    const directorCrew = crew.filter(c => c.job === 'Director');
+    const directors = directorCrew.map(c => c.name);
     const director = directors.length > 0 ? directors.join(', ') : '';
+    const directorId = directorCrew[0]?.id || null;
     const genreList = (detailData.genres || []).map(g => g.name);
     const genres = genreList.join(', ') || 'Cinema';
     const poster = detailData.poster_path ? `${TMDB_IMAGE_BASE}${detailData.poster_path}` : (firstMatch.poster_path ? `${TMDB_IMAGE_BASE}${firstMatch.poster_path}` : null);
     const backdrop = detailData.backdrop_path ? `${TMDB_IMAGE_BASE}${detailData.backdrop_path}` : (firstMatch.backdrop_path ? `${TMDB_IMAGE_BASE}${firstMatch.backdrop_path}` : null);
     const runtime = detailData.runtime || 110;
-    const cast = (detailData.credits?.cast || []).slice(0, 8).map(c => c.name);
+    const cast = (detailData.credits?.cast || []).slice(0, 8).map(c => ({
+      id: c.id,
+      name: c.name,
+      character: c.character || '',
+      profile_path: c.profile_path || null
+    }));
     const tagline = detailData.tagline || '';
     const voteAverage = detailData.vote_average ? Number(detailData.vote_average.toFixed(1)) : (firstMatch.vote_average ? Number(firstMatch.vote_average.toFixed(1)) : 0);
     const voteCount = detailData.vote_count || firstMatch.vote_count || 0;
@@ -119,6 +137,7 @@ export async function fetchMovieMetadataByName(name, year) {
       title: detailData.title || firstMatch.title || name,
       year: detailData.release_date ? parseInt(detailData.release_date.split('-')[0], 10) : year,
       director,
+      directorId,
       genre: genres,
       genres: genreList.length > 0 ? genreList : ['Cinema'],
       overview: detailData.overview || firstMatch.overview || '',
@@ -153,18 +172,26 @@ export async function fetchMovieDetailsById(tmdbId) {
     const detailData = await res.json();
 
     const crew = detailData.credits?.crew || [];
-    const directors = crew.filter(c => c.job === 'Director').map(c => c.name);
+    const directorCrew = crew.filter(c => c.job === 'Director');
+    const directors = directorCrew.map(c => c.name);
     const director = directors.length > 0 ? directors.join(', ') : '';
+    const directorId = directorCrew[0]?.id || null;
     const genreList = (detailData.genres || []).map(g => g.name);
     const poster = detailData.poster_path ? `${TMDB_IMAGE_BASE}${detailData.poster_path}` : null;
     const backdrop = detailData.backdrop_path ? `${TMDB_IMAGE_BASE}${detailData.backdrop_path}` : null;
-    const cast = (detailData.credits?.cast || []).slice(0, 8).map(c => c.name);
+    const cast = (detailData.credits?.cast || []).slice(0, 8).map(c => ({
+      id: c.id,
+      name: c.name,
+      character: c.character || '',
+      profile_path: c.profile_path || null
+    }));
 
     const result = {
       tmdbId: detailData.id,
       title: detailData.title || detailData.original_title,
       year: detailData.release_date ? parseInt(detailData.release_date.split('-')[0], 10) : null,
       director,
+      directorId,
       genre: genreList.join(', ') || 'Cinema',
       genres: genreList.length > 0 ? genreList : ['Cinema'],
       overview: detailData.overview || '',
@@ -272,8 +299,75 @@ export async function fetchMoviesByYear(year) {
   }
 }
 
-export async function fetchPersonFilmography(name, preferredRole = '') {
-  if (!TMDB_API_KEY || !name || !name.trim()) {
+export async function fetchPersonFilmography(personIdOrName, preferredRole = '') {
+  const isNumericId =
+    typeof personIdOrName === 'number' ||
+    (typeof personIdOrName === 'string' && /^\d+$/.test(personIdOrName.trim()));
+
+  if (isNumericId) {
+    const personId = Number(personIdOrName);
+    if (!personId || !TMDB_API_KEY) return [];
+    if (personFilmographyCache.has(personId)) {
+      return personFilmographyCache.get(personId);
+    }
+
+    try {
+      const url = `${TMDB_BASE_URL}/person/${personId}/movie_credits?api_key=${TMDB_API_KEY}`;
+      const res = await fetch(url);
+      if (!res.ok) return [];
+      const data = await res.json();
+
+      const byId = new Map();
+      for (const m of (data.cast || [])) {
+        if (!m?.id) continue;
+        if (typeof m.character === 'string' && m.character.includes('Self')) continue;
+        if (!byId.has(m.id)) {
+          byId.set(m.id, {
+            id: m.id,
+            title: m.title || m.original_title || 'Unknown Title',
+            poster_path: m.poster_path || null,
+            release_date: m.release_date || '',
+            character: m.character || '',
+            job: '',
+            vote_average: m.vote_average ? Number(m.vote_average.toFixed(1)) : 0,
+            popularity: m.popularity || 0
+          });
+        }
+      }
+
+      for (const m of (data.crew || [])) {
+        if (!m?.id) continue;
+        const existing = byId.get(m.id);
+        if (existing) {
+          if (!existing.job && m.job) existing.job = m.job;
+        } else {
+          byId.set(m.id, {
+            id: m.id,
+            title: m.title || m.original_title || 'Unknown Title',
+            poster_path: m.poster_path || null,
+            release_date: m.release_date || '',
+            character: '',
+            job: m.job || '',
+            vote_average: m.vote_average ? Number(m.vote_average.toFixed(1)) : 0,
+            popularity: m.popularity || 0
+          });
+        }
+      }
+
+      const movies = Array.from(byId.values())
+        .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
+        .map(({ popularity, ...rest }) => rest);
+
+      personFilmographyCache.set(personId, movies);
+      return movies;
+    } catch (err) {
+      console.error('fetchPersonFilmography error:', err);
+      return [];
+    }
+  }
+
+  const name = personIdOrName;
+  if (!TMDB_API_KEY || !name || typeof name !== 'string' || !name.trim()) {
     return { person: null, movies: [] };
   }
 

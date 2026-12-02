@@ -1,49 +1,43 @@
-/* src/styles/navbar.css - Pinterest-Style Big Icon Navbar with Floating Tooltips & Mobile Bottom Navigation */
+/* src/styles/navbar.css - Slim Left Vertical Icon Rail (78px Desktop, Fixed Bottom Mobile) */
 
-.cf-header {
-  position: sticky;
+.cf-rail {
+  position: fixed;
   top: 0;
-  z-index: 100;
-  background-color: rgba(10, 13, 20, 0.96);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border-bottom: 1px solid var(--border-subtle);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.55);
-}
-
-.cf-nav-container {
-  max-width: 1680px;
-  width: 100%;
-  margin: 0 auto;
-  padding: 0 32px;
-  height: 80px;
+  left: 0;
+  width: 78px;
+  height: 100vh;
+  background: #0B0E14;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
-}
-
-/* Left Cluster */
-.cf-nav-left-cluster {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-shrink: 0;
-}
-
-/* Cinefy Custom Anamorphic Logo */
-.cf-brand-group {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  cursor: pointer;
+  padding: 14px 8px;
+  z-index: 150;
   user-select: none;
-  flex-shrink: 0;
+}
+
+.cf-rail-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.cf-brand-group {
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .cf-logo-mark {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   border-radius: var(--radius-sm);
   background: linear-gradient(135deg, rgba(251, 54, 64, 0.2), rgba(251, 54, 64, 0.05));
   border: 1px solid rgba(251, 54, 64, 0.38);
@@ -56,93 +50,175 @@
 .cf-brand-group:hover .cf-logo-mark {
   transform: scale(1.05);
   border-color: var(--accent-ruby);
-  box-shadow: 0 0 18px var(--accent-ruby-glow);
+  box-shadow: 0 0 16px var(--accent-ruby-glow);
 }
 
-.cf-brand-text-wrap {
+.cf-rail-nav {
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 
-.cf-logo-text {
-  font-size: 23px;
-  font-weight: 900;
-  letter-spacing: 0.06em;
-  background: linear-gradient(135deg, #ffffff 30%, #cbd5e1 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  font-family: inherit;
+.cf-rail-nav::-webkit-scrollbar {
+  display: none;
 }
 
-.cf-nav-divider-v {
-  width: 1px;
-  height: 26px;
-  background: var(--border-subtle);
-  margin: 0 2px;
-}
-
-/* User Profile Pill */
-.cf-profile-item {
+.cf-rail-item {
   position: relative;
-  flex-shrink: 0;
-}
-
-.cf-profile-btn {
-  display: inline-flex;
+  width: 62px;
+  min-height: 54px;
+  padding: 8px 4px;
+  border-radius: 10px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 9px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-primary);
-  font-size: 13.5px;
-  font-weight: 700;
-  height: 48px;
-  padding: 0 14px 0 7px;
-  border-radius: var(--radius-full);
+  justify-content: center;
+  gap: 5px;
   cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+  transition: color 0.16s ease, background 0.16s ease;
+  outline: none;
 }
 
-.cf-profile-btn:hover, .cf-profile-btn.active {
+.cf-rail-item:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.cf-rail-item.active {
+  color: #ffffff;
+}
+
+.cf-rail-icon {
+  position: relative;
+  z-index: 2;
+  width: 21px;
+  height: 21px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cf-rail-icon svg {
+  width: 21px;
+  height: 21px;
+}
+
+.cf-rail-label {
+  position: relative;
+  z-index: 2;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.cf-rail-active-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.08);
-  border-color: var(--border-hover);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 0 14px rgba(251, 54, 64, 0.18);
+  z-index: 1;
+}
+
+.cf-rail-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.cf-rail-log-btn {
+  width: 56px;
+  height: 48px;
+  border-radius: 10px;
+  background: var(--accent-ruby);
+  border: none;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  box-shadow: 0 3px 14px rgba(251, 54, 64, 0.4);
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+
+.cf-rail-log-btn:hover {
+  background: var(--accent-ruby-hover);
   transform: translateY(-1px);
 }
 
+.cf-rail-log-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+/* User Avatar & Popover */
+.cf-profile-item {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.cf-profile-btn {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.cf-profile-btn:hover,
+.cf-profile-btn.active {
+  border-color: var(--border-hover);
+  transform: scale(1.04);
+}
+
 .cf-avatar {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   background: var(--accent-ruby);
   color: #ffffff;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 900;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.cf-username {
-  font-weight: 700;
-}
-
-.cf-chevron {
-  color: var(--text-muted);
-}
-
-/* Profile Dropdown Menu */
 .cf-profile-menu {
-  position: absolute;
-  top: 56px;
-  left: 0;
+  position: fixed;
+  bottom: 14px;
+  left: 88px;
   width: 250px;
   background: #141a24;
   border: 1px solid var(--border-hover);
   border-radius: var(--radius-md);
   padding: 12px;
-  box-shadow: 0 16px 40px rgba(0,0,0,0.85);
-  z-index: 200;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.85);
+  z-index: 300;
 }
 
 .cf-profile-header {
@@ -194,187 +270,78 @@
   color: #ffffff;
 }
 
-/* Central Pill Button Group Navigation (Spotify-Style Library Toggles) */
-.cf-nav-pill-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: #1c1c24;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: var(--radius-full);
-  padding: 6px;
-  position: relative;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
-  user-select: none;
+/* Main Content Offset */
+.cf-main-wrapper {
+  margin-left: 78px;
+  width: calc(100% - 78px);
 }
 
-.cf-nav-pill-item {
-  position: relative;
-  width: 52px;
-  height: 46px;
-  border-radius: var(--radius-full);
+/* Global Cmd+K Search Modal */
+.cf-search-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 7, 10, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 80px 16px 24px 16px;
+  z-index: 600;
+}
+
+.cf-search-modal {
+  width: 100%;
+  max-width: 540px;
+  background: #121722;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+}
+
+.cf-search-modal-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cf-search-modal-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.cf-search-modal-input {
+  flex: 1;
   background: transparent;
   border: none;
-  color: var(--text-muted);
-  display: inline-flex;
+  color: #ffffff;
+  font-size: 15px;
+  outline: none;
+}
+
+.cf-search-modal-close {
+  background: rgba(255, 255, 255, 0.06);
+  border: none;
+  color: var(--text-secondary);
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  z-index: 1;
-  outline: none;
-  transition: all 0.2s ease;
 }
 
-.cf-nav-pill-item:hover {
-  color: #ffffff;
-  filter: brightness(1.1);
-}
-
-.cf-nav-pill-item:active {
-  transform: scale(0.95);
-}
-
-.cf-nav-pill-item.active {
-  color: #ffffff;
-}
-
-.cf-nav-pill-icon {
-  position: relative;
-  z-index: 2;
-  transition: transform 0.16s ease, color 0.16s ease;
-}
-
-.cf-nav-pill-item:not(.active):hover .cf-nav-pill-icon {
-  transform: scale(1.1);
-}
-
-.cf-nav-active-bg {
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius-full);
-  background: #2a2a38;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 18px rgba(251, 54, 64, 0.25);
-  z-index: 1;
-}
-
-/* Floating Tooltip */
-.cf-pin-tooltip {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%) translateY(4px);
-  background: #182230;
-  border: 1px solid var(--border-hover);
-  color: #ffffff;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  padding: 5px 10px;
-  border-radius: 6px;
-  white-space: nowrap;
-  pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s ease;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.85);
-  z-index: 300;
-}
-
-.cf-pin-tooltip::before {
-  content: '';
-  position: absolute;
-  bottom: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  border-width: 5px;
-  border-style: solid;
-  border-color: transparent transparent #182230 transparent;
-}
-
-.cf-nav-pill-item:hover .cf-pin-tooltip {
-  opacity: 1;
-  visibility: visible;
-  transform: translateX(-50%) translateY(0);
-}
-
-/* Right Actions (Search + +LOG FILM) */
-.cf-right-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-  justify-content: flex-end;
-}
-
-.cf-search-wrapper {
-  position: relative;
-  width: 280px;
-  max-width: 100%;
-}
-
-.cf-search-input {
-  width: 100%;
-  height: 48px;
-  background: #131924;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  padding: 0 44px 0 40px;
-  color: #ffffff;
-  font-size: 14px;
-  font-family: inherit;
-  outline: none;
-  transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
-}
-
-.cf-search-input:focus {
-  border-color: var(--accent-ruby);
-  background: #17202e;
-  box-shadow: 0 0 0 3px rgba(251, 54, 64, 0.2);
-}
-
-.cf-search-icon {
-  position: absolute;
-  left: 14px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--text-muted);
-  pointer-events: none;
-}
-
-.cf-kbd-hint {
-  position: absolute;
-  right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
-  background: #1e2838;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--border-subtle);
-  pointer-events: none;
-}
-
-/* Search Dropdown */
-.cf-search-dropdown {
-  position: absolute;
-  top: 56px;
-  right: 0;
-  width: 360px;
-  max-width: 90vw;
-  background: #141a24;
-  border: 1px solid var(--border-hover);
-  border-radius: var(--radius-md);
-  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.85);
-  z-index: 250;
+.cf-search-modal-results {
   max-height: 380px;
   overflow-y: auto;
 }
 
 .cf-search-empty {
-  padding: 16px;
+  padding: 20px 16px;
   text-align: center;
   font-size: 13px;
   color: var(--text-muted);
@@ -392,15 +359,6 @@
 
 .cf-search-result-item:hover {
   background: #1e2736;
-}
-
-.cf-result-thumb {
-  width: 38px;
-  height: 56px;
-  object-fit: cover;
-  border-radius: 4px;
-  background: #0d1117;
-  flex-shrink: 0;
 }
 
 .cf-result-title {
@@ -421,132 +379,75 @@
   margin-top: 2px;
 }
 
-/* + LOG FILM Button */
-.cf-log-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  background: var(--accent-ruby);
-  color: #ffffff;
-  font-size: 13.5px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  padding: 0 20px;
-  height: 48px;
-  min-width: 48px;
-  border-radius: var(--radius-sm);
-  border: none;
-  cursor: pointer;
-  box-shadow: 0 3px 14px rgba(251, 54, 64, 0.4);
-  transition: all 0.2s ease;
-  flex-shrink: 0;
-}
-
-.cf-log-btn:hover {
-  background: var(--accent-ruby-hover);
-  transform: translateY(-1px);
-  filter: brightness(1.1);
-}
-
-.cf-log-btn:active {
-  transform: scale(0.95);
-}
-
-/* =========================================================
-   RESPONSIVE BREAKPOINTS (TABLET & MOBILE)
-   ========================================================= */
-
-/* 1. Tablet & Split-Screen Viewports (<= 1080px) */
-@media (max-width: 1080px) {
-  .cf-nav-pill-group {
-    position: fixed;
+/* Mobile (< 768px): Fixed Bottom Bar */
+@media (max-width: 767px) {
+  .cf-rail {
+    top: auto;
     bottom: 0;
     left: 0;
     right: 0;
+    width: 100%;
     height: 64px;
-    background: rgba(14, 18, 26, 0.96);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border: none;
-    border-top: 1px solid var(--border-subtle);
-    border-radius: 0;
-    padding: 0 16px;
+    flex-direction: row;
+    padding: 0 8px;
     padding-bottom: env(safe-area-inset-bottom, 0px);
-    display: flex;
-    justify-content: space-around;
-    align-items: center;
-    z-index: 500;
-    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.75);
+    border-right: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
   }
 
-  .cf-nav-pill-item {
-    width: 48px;
-    height: 44px;
-  }
-
-  .cf-pin-tooltip {
-    display: none !important;
-  }
-
-  .cf-main-wrapper {
-    padding-bottom: 84px;
-  }
-}
-
-/* 2. Mobile Viewports (<= 768px) */
-@media (max-width: 768px) {
-  .cf-nav-container {
-    padding: 0 14px;
-    height: 62px;
-    gap: 10px;
-  }
-
-  .cf-search-wrapper {
+  .cf-rail-top,
+  .cf-rail-bottom {
+    flex-direction: row;
     width: auto;
+    gap: 6px;
+  }
+
+  .cf-brand-group {
+    display: none;
+  }
+
+  .cf-rail-nav {
+    flex-direction: row;
+    justify-content: space-around;
     flex: 1;
-    min-width: 120px;
+    gap: 2px;
   }
 
-  .cf-kbd-hint {
-    display: none;
-  }
-}
-
-/* 3. Small Mobile Viewports (<= 560px) */
-@media (max-width: 560px) {
-  .cf-logo-text {
-    display: none;
+  .cf-rail-item {
+    width: auto;
+    min-width: 40px;
+    min-height: 44px;
+    padding: 4px 6px;
   }
 
-  .cf-username {
+  .cf-rail-label {
     display: none;
   }
 
-  .cf-chevron {
+  .cf-rail-log-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+  }
+
+  .cf-rail-log-label {
     display: none;
   }
 
   .cf-profile-btn {
-    padding: 0;
-    width: 38px;
-    height: 38px;
-    justify-content: center;
-    border-radius: 50%;
+    width: 36px;
+    height: 36px;
   }
 
-  .cf-log-btn span {
-    display: none;
+  .cf-profile-menu {
+    left: auto;
+    right: 12px;
+    bottom: 72px;
   }
 
-  .cf-log-btn {
-    padding: 0;
-    width: 42px;
-    height: 42px;
-    border-radius: 50%;
-  }
-
-  .cf-nav-divider-v {
-    display: none;
+  .cf-main-wrapper {
+    margin-left: 0;
+    width: 100%;
+    margin-bottom: 64px;
   }
 }

@@ -1,0 +1,217 @@
+// src/components/RotationBoard.jsx
+import React, { useState, useEffect } from 'react';
+import { RefreshCw, Check, Sparkles, Clock, User } from 'lucide-react';
+import PosterImage from './PosterImage';
+import {
+  getActiveCycle,
+  generateRotation,
+  rerollSlot,
+  toggleSlotComplete
+} from '../services/rotationService';
+
+const SLOT_META = {
+  1: { badge: '01 • Kinetic', tone: 'kinetic' },
+  2: { badge: '02 • Uncanny', tone: 'uncanny' },
+  3: { badge: '03 • Warm', tone: 'warm' }
+};
+
+export default function RotationBoard({ userId, watchlist = [], onSelectMovie }) {
+  const [cycle, setCycle] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [rerollingSlots, setRerollingSlots] = useState({});
+  const [togglingSlots, setTogglingSlots] = useState({});
+
+  useEffect(() => {
+    let mounted = true;
+    async function load() {
+      setIsLoading(true);
+      const active = await getActiveCycle(userId, watchlist);
+      if (mounted) {
+        setCycle(active);
+        setIsLoading(false);
+      }
+    }
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, [userId]);
+
+  const handleStartCycle = async () => {
+    setIsGenerating(true);
+    try {
+      const next = await generateRotation(userId, watchlist);
+      setCycle(next);
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleReroll = async (slotNum) => {
+    if (!cycle?.id || rerollingSlots[slotNum]) return;
+    setRerollingSlots((prev) => ({ ...prev, [slotNum]: true }));
+    try {
+      const updated = await rerollSlot(cycle.id, slotNum, watchlist);
+      if (updated) {
+        setCycle((prev) => {
+          if (!prev) return updated;
+          return {
+            ...updated,
+            slots: {
+              ...(prev.slots || {}),
+              [slotNum]: updated.slots?.[slotNum]
+            }
+          };
+        });
+      }
+    } finally {
+      setRerollingSlots((prev) => ({ ...prev, [slotNum]: false }));
+    }
+  };
+
+  const handleToggleComplete = async (slotNum) => {
+    if (!cycle?.id || togglingSlots[slotNum]) return;
+    setTogglingSlots((prev) => ({ ...prev, [slotNum]: true }));
+    try {
+      const updated = await toggleSlotComplete(cycle.id, slotNum, watchlist);
+      if (updated) setCycle(updated);
+    } finally {
+      setTogglingSlots((prev) => ({ ...prev, [slotNum]: false }));
+    }
+  };
+
+  const isCompleted = cycle?.status === 'completed';
+  const showStartButton = !cycle || isCompleted;
+
+  return (
+    <section className="rotation-board-section">
+      <div className="rotation-board-header">
+        <div>
+          <div className="rotation-board-eyebrow">
+            <Sparkles size={13} />
+            <span>Vibe-Balanced Rotation</span>
+          </div>
+          <h2 className="rotation-board-title">3-Movie Screening Cycle</h2>
+          <p className="rotation-board-subtitle">
+            {isCompleted
+              ? 'Cycle complete — all three moods screened. Ready for your next trio.'
+              : 'One kinetic, one uncanny, and one warm selection balanced from your queue.'}
+          </p>
+        </div>
+
+        {showStartButton && (
+          <button
+            type="button"
+            className="btn-primary rotation-start-btn"
+            onClick={handleStartCycle}
+            disabled={isGenerating}
+          >
+            <Sparkles size={15} />
+            <span>{isGenerating ? 'Curating Trio...' : 'Start New Cycle'}</span>
+          </button>
+        )}
+      </div>
+
+      {isLoading ? (
+        <div className="rotation-board-empty">Loading rotation cycle...</div>
+      ) : !cycle ? (
+        <div className="rotation-board-empty">
+          No active rotation yet. Generate a balanced 3-movie cycle to start screening.
+        </div>
+      ) : (
+        <div className="rotation-board-grid">
+          {[1, 2, 3].map((slotNum) => {
+            const meta = SLOT_META[slotNum];
+            const movie = cycle.slots?.[slotNum];
+            const isSlotDone = Boolean(cycle.completed_slots?.[String(slotNum)]);
+            const isRerolling = Boolean(rerollingSlots[slotNum]);
+            const isToggling = Boolean(togglingSlots[slotNum]);
+
+            const title = movie?.title || movie?.name || movie?.Name || 'Unassigned Slot';
+            const year = movie?.year || movie?.Year || '—';
+            const runtime = movie?.runtime || movie?.Runtime;
+            const director =
+              movie?.director && movie.director !== 'Unknown' && movie.director !== 'Unknown Director'
+                ? movie.director.split(',')[0].trim()
+                : null;
+            const poster = movie?.poster || movie?.Poster || movie?.posterUrl;
+
+            return (
+              <article
+                key={slotNum}
+                className={`rotation-card ${isSlotDone ? 'is-completed' : ''}`}
+                style={{ opacity: isRerolling ? 0.72 : undefined }}
+              >
+                <div className="rotation-card-top">
+                  <span className={`rotation-slot-badge tone-${meta.tone}`}>
+                    {meta.badge}
+                  </span>
+                  {isSlotDone && (
+                    <span className="rotation-done-pill">
+                      <Check size={12} />
+                      <span>Watched</span>
+                    </span>
+                  )}
+                </div>
+
+                <div
+                  className="rotation-card-body"
+                  onClick={() => movie && onSelectMovie && onSelectMovie(movie)}
+                  role={onSelectMovie ? 'button' : undefined}
+                  tabIndex={onSelectMovie ? 0 : undefined}
+                >
+                  <div className="rotation-card-poster">
+                    <PosterImage src={poster} name={title} year={year} />
+                  </div>
+
+                  <div className="rotation-card-info">
+                    <h3 className="rotation-card-title">{title}</h3>
+                    <div className="rotation-card-meta">
+                      <span>{year}</span>
+                      {runtime ? (
+                        <span className="rotation-meta-item">
+                          <Clock size={12} />
+                          {runtime} min
+                        </span>
+                      ) : null}
+                    </div>
+                    {director && (
+                      <div className="rotation-card-director">
+                        <User size={12} />
+                        <span>{director}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rotation-card-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary rotation-action-btn"
+                    onClick={() => handleReroll(slotNum)}
+                    disabled={isRerolling || isGenerating}
+                    title={`Reroll ${meta.badge}`}
+                  >
+                    <RefreshCw size={13} className={isRerolling ? 'spin-icon' : ''} />
+                    <span>{isRerolling ? 'Rerolling...' : 'Reroll'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`rotation-action-btn ${isSlotDone ? 'rotation-watched-btn active' : 'btn-primary'}`}
+                    onClick={() => handleToggleComplete(slotNum)}
+                    disabled={isToggling || !movie}
+                  >
+                    <Check size={13} />
+                    <span>{isSlotDone ? 'Watched' : 'Mark Watched'}</span>
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}

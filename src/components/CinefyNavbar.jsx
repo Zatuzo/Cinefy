@@ -1,15 +1,31 @@
 // src/components/CinefyNavbar.jsx
 import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
-import { Search, Plus, Star, Sparkles, ChevronDown, Disc3, Compass, BarChart2, Calendar, Film, Settings } from 'lucide-react';
+import {
+  Search,
+  Plus,
+  Star,
+  Sparkles,
+  Disc3,
+  Compass,
+  BarChart2,
+  Calendar,
+  Film,
+  Settings,
+  Bookmark,
+  X
+} from 'lucide-react';
 import { searchTMDbMovies } from '../services/tmdb';
 import PosterImage from './PosterImage';
 
-export default function CinefyNavbar({ 
-  currentTab, 
-  setTab, 
-  onOpenQuickLog, 
-  onOpenUpload, 
+export default function CinefyNavbar({
+  currentTab,
+  setTab,
+  onOpenQuickLog,
+  onOpenUpload,
+  onLoadDemoProfile,
+  onClearLocalData,
+  libraryMode = 'demo',
   onSelectMovie,
   totalFilms = 0,
   watchlistCount = 0
@@ -19,22 +35,30 @@ export default function CinefyNavbar({
   const [isSearching, setIsSearching] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
-  
+
   const searchInputRef = useRef(null);
-  const searchDropdownRef = useRef(null);
+  const searchModalRef = useRef(null);
   const profileDropdownRef = useRef(null);
+
+  const openSearchModal = () => {
+    setIsSearchOpen(true);
+    setIsProfileOpen(false);
+    setTimeout(() => searchInputRef.current?.focus(), 20);
+  };
 
   // Global Keyboard Shortcuts: ⌘K or / to search, Escape to close
   useEffect(() => {
     function handleKeyDown(e) {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        searchInputRef.current?.focus();
-        setIsSearchOpen(true);
-      } else if (e.key === '/' && document.activeElement !== searchInputRef.current && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+        openSearchModal();
+      } else if (
+        e.key === '/' &&
+        document.activeElement?.tagName !== 'INPUT' &&
+        document.activeElement?.tagName !== 'TEXTAREA'
+      ) {
         e.preventDefault();
-        searchInputRef.current?.focus();
-        setIsSearchOpen(true);
+        openSearchModal();
       } else if (e.key === 'Escape') {
         setIsSearchOpen(false);
         setIsProfileOpen(false);
@@ -49,7 +73,6 @@ export default function CinefyNavbar({
   useEffect(() => {
     if (!searchQuery.trim()) {
       setSearchResults([]);
-      setIsSearchOpen(false);
       return;
     }
 
@@ -58,7 +81,6 @@ export default function CinefyNavbar({
       const results = await searchTMDbMovies(searchQuery);
       setSearchResults(results);
       setIsSearching(false);
-      setIsSearchOpen(true);
     }, 250);
 
     return () => clearTimeout(timer);
@@ -67,35 +89,40 @@ export default function CinefyNavbar({
   // Click outside listener
   useEffect(() => {
     function handleClickOutside(e) {
-      if (searchDropdownRef.current && !searchDropdownRef.current.contains(e.target)) {
-        setIsSearchOpen(false);
-      }
       if (profileDropdownRef.current && !profileDropdownRef.current.contains(e.target)) {
         setIsProfileOpen(false);
+      }
+      if (isSearchOpen && searchModalRef.current && !searchModalRef.current.contains(e.target)) {
+        setIsSearchOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  }, [isSearchOpen]);
 
   const navLinks = [
     { id: 'home', label: 'Home', icon: Film },
     { id: 'diary', label: 'Diary', icon: Calendar },
-    { id: 'rewind', label: 'Rewind', icon: Sparkles },
+    { id: 'watchlist', label: 'Watchlist', icon: Bookmark },
     { id: 'mixes', label: 'Mixes', icon: Disc3 },
-    { id: 'semantic', label: 'Vibe Search', icon: Compass },
-    { id: 'analytics', label: 'Analytics', icon: BarChart2 }
+    { id: 'semantic', label: 'Semantic', icon: Compass },
+    { id: 'analytics', label: 'Analytics', icon: BarChart2 },
+    { id: 'rewind', label: 'Rewind', icon: Sparkles }
   ];
 
   return (
-    <header className="cf-header">
-      <div className="cf-nav-container">
-        {/* Left Cluster: Brand Logo + Profile */}
-        <div className="cf-nav-left-cluster">
-          {/* 1. Custom Cinefy Anamorphic Brand Logo */}
-          <div className="cf-brand-group" onClick={() => setTab('home')}>
+    <>
+      <aside className="cf-rail" aria-label="Primary Navigation">
+        {/* Top: Cinefy Logo + Search Trigger */}
+        <div className="cf-rail-top">
+          <button
+            type="button"
+            className="cf-brand-group"
+            onClick={() => setTab('home')}
+            title="Cinefy Home"
+          >
             <div className="cf-logo-mark">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <path d="M12 2L2 7L12 12L22 7L12 2Z" fill="url(#cf-grad-1)" />
                 <path d="M2 17L12 22L22 17" stroke="url(#cf-grad-2)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
                 <path d="M2 12L12 17L22 12" stroke="url(#cf-grad-1)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
@@ -111,24 +138,73 @@ export default function CinefyNavbar({
                 </defs>
               </svg>
             </div>
-            <div className="cf-brand-text-wrap">
-              <span className="cf-logo-text">CINEFY</span>
-            </div>
-          </div>
+          </button>
 
-          <div className="cf-nav-divider-v" />
+          <button
+            type="button"
+            className={`cf-rail-item cf-rail-search-btn ${isSearchOpen ? 'active' : ''}`}
+            onClick={openSearchModal}
+            title="Search Films (⌘K)"
+            aria-label="Search Films (⌘K)"
+          >
+            <Search size={19} strokeWidth={2} />
+            <span className="cf-rail-label">⌘K</span>
+          </button>
+        </div>
 
-          {/* 2. User Profile Pill */}
+        {/* Middle: Vertical Icon + Label Nav Items */}
+        <nav className="cf-rail-nav">
+          {navLinks.map((link) => {
+            const isActive = currentTab === link.id;
+            const Icon = link.icon;
+
+            return (
+              <button
+                key={link.id}
+                type="button"
+                className={`cf-rail-item ${isActive ? 'active' : ''}`}
+                onClick={() => setTab(link.id)}
+                aria-label={link.label}
+                title={link.label}
+              >
+                {isActive && (
+                  <motion.div
+                    layoutId="cf-rail-active-pill"
+                    className="cf-rail-active-bg"
+                    transition={{ type: 'spring', stiffness: 500, damping: 35 }}
+                  />
+                )}
+                <Icon size={19} strokeWidth={isActive ? 2.3 : 1.75} className="cf-rail-icon" />
+                <span className="cf-rail-label">{link.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Bottom: Compact +Log Button & User Avatar */}
+        <div className="cf-rail-bottom">
+          <button
+            type="button"
+            className="cf-rail-log-btn"
+            onClick={() => onOpenQuickLog(null)}
+            title="Log Film"
+            aria-label="Log Film"
+          >
+            <Plus size={18} strokeWidth={2.8} />
+            <span className="cf-rail-log-label">Log</span>
+          </button>
+
           <div className="cf-profile-item" ref={profileDropdownRef}>
-            <button 
+            <button
+              type="button"
               className={`cf-profile-btn ${isProfileOpen ? 'active' : ''}`}
               onClick={() => setIsProfileOpen(!isProfileOpen)}
+              title="Zatuzo Profile"
+              aria-label="User Profile"
             >
               <div className="cf-avatar">
                 <span>Z</span>
               </div>
-              <span className="cf-username">Zatuzo</span>
-              <ChevronDown size={12} className="cf-chevron" />
             </button>
 
             {isProfileOpen && (
@@ -162,120 +238,106 @@ export default function CinefyNavbar({
                 <div className="cf-menu-divider" />
                 <button className="cf-menu-btn" onClick={() => { onOpenUpload(); setIsProfileOpen(false); }}>
                   <Settings size={14} style={{ color: 'var(--accent-ruby)' }} />
-                  <span>Settings & Import Data</span>
+                  <span>Import Letterboxd Data</span>
                 </button>
+                {onLoadDemoProfile && (
+                  <button className="cf-menu-btn" onClick={() => { onLoadDemoProfile(); setIsProfileOpen(false); }}>
+                    <Sparkles size={14} style={{ color: '#38bdf8' }} />
+                    <span>{libraryMode === 'demo' ? 'Reload Demo Profile' : 'Load Demo Profile'}</span>
+                  </button>
+                )}
+                {onClearLocalData && (
+                  <button className="cf-menu-btn" onClick={() => { onClearLocalData(); setIsProfileOpen(false); }}>
+                    <X size={14} style={{ color: '#f87171' }} />
+                    <span>Clear Local Data</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
         </div>
+      </aside>
 
-        {/* Central Pill-Shaped Navigation Group (Spotify-Style Library Toggles) */}
-        <nav className="cf-nav-pill-group">
-          {navLinks.map(link => {
-            const isActive = currentTab === link.id;
-            const Icon = link.icon;
-
-            return (
+      {/* Cmd+K Global Search Modal */}
+      {isSearchOpen && (
+        <div className="cf-search-modal-backdrop">
+          <div className="cf-search-modal" ref={searchModalRef}>
+            <div className="cf-search-modal-input-row">
+              <Search size={16} className="cf-search-modal-icon" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                placeholder="Search TMDb films... (⌘K)"
+                className="cf-search-modal-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
               <button
-                key={link.id}
-                className={`cf-nav-pill-item ${isActive ? 'active' : ''}`}
-                onClick={() => setTab(link.id)}
-                aria-label={link.label}
+                type="button"
+                className="cf-search-modal-close"
+                onClick={() => setIsSearchOpen(false)}
+                aria-label="Close Search"
               >
-                {isActive && (
-                  <motion.div
-                    layoutId="cf-nav-active-pill"
-                    className="cf-nav-active-bg"
-                    transition={{ type: 'spring', stiffness: 500, damping: 35 }}
-                  />
-                )}
-                <Icon size={24} strokeWidth={isActive ? 2.4 : 1.8} className="cf-nav-pill-icon" />
-
-                {/* Floating Hover Tooltip */}
-                <span className="cf-pin-tooltip">
-                  {link.label}
-                </span>
+                <X size={16} />
               </button>
-            );
-          })}
-        </nav>
+            </div>
 
-        {/* Right Cluster: Search & +LOG FILM */}
-        <div className="cf-right-actions">
-          {/* Live Search Bar with TMDb Autocomplete */}
-          <div className="cf-search-wrapper" ref={searchDropdownRef}>
-            <Search size={14} className="cf-search-icon" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              placeholder="Search films... (⌘K)"
-              className="cf-search-input"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onFocus={() => searchQuery && setIsSearchOpen(true)}
-            />
-            <div className="cf-kbd-hint">⌘K</div>
-
-            {/* Dropdown Results */}
-            {isSearchOpen && (
-              <div className="cf-search-dropdown">
-                {isSearching ? (
-                  <div className="cf-search-empty">Searching TMDb catalog...</div>
-                ) : searchResults.length === 0 ? (
-                  <div className="cf-search-empty">No films found for "{searchQuery}"</div>
-                ) : (
-                  searchResults.map(movie => (
-                    <div
-                      key={movie.id}
-                      className="cf-search-result-item"
-                      onClick={() => {
-                        onSelectMovie({
-                          name: movie.title,
-                          year: movie.year,
-                          poster: movie.posterUrl,
-                          rating: movie.rating ? movie.rating / 2 : 4.0,
-                          overview: movie.overview,
-                          director: ''
-                        });
-                        setIsSearchOpen(false);
-                        setSearchQuery('');
-                      }}
-                    >
-                      <div style={{ width: '36px', height: '52px', borderRadius: '3px', overflow: 'hidden', flexShrink: 0, background: '#0a0d14' }}>
-                        <PosterImage
-                          src={movie.posterUrl}
-                          name={movie.title}
-                          year={movie.year}
-                        />
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div className="cf-result-title">{movie.title}</div>
-                        <div className="cf-result-meta">
-                          <span>{movie.year || 'N/A'}</span>
-                          {movie.rating > 0 && (
-                            <>
-                              <span>•</span>
-                              <span style={{ color: 'var(--accent-gold)', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
-                                <Star size={10} fill="currentColor" /> {movie.rating.toFixed(1)}
-                              </span>
-                            </>
-                          )}
-                        </div>
+            <div className="cf-search-modal-results">
+              {!searchQuery.trim() ? (
+                <div className="cf-search-empty">Type a film title to search TMDb...</div>
+              ) : isSearching ? (
+                <div className="cf-search-empty">Searching TMDb catalog...</div>
+              ) : searchResults.length === 0 ? (
+                <div className="cf-search-empty">No films found for "{searchQuery}"</div>
+              ) : (
+                searchResults.map((movie) => (
+                  <div
+                    key={movie.id}
+                    className="cf-search-result-item"
+                    onClick={() => {
+                      onSelectMovie({
+                        id: movie.id,
+                        tmdbId: movie.id,
+                        name: movie.title,
+                        title: movie.title,
+                        year: movie.year,
+                        poster: movie.posterUrl,
+                        rating: movie.rating ? movie.rating / 2 : 4.0,
+                        overview: movie.overview,
+                        director: ''
+                      });
+                      setIsSearchOpen(false);
+                      setSearchQuery('');
+                    }}
+                  >
+                    <div style={{ width: '36px', height: '52px', borderRadius: '3px', overflow: 'hidden', flexShrink: 0, background: '#0a0d14' }}>
+                      <PosterImage
+                        src={movie.posterUrl}
+                        name={movie.title}
+                        year={movie.year}
+                      />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="cf-result-title">{movie.title}</div>
+                      <div className="cf-result-meta">
+                        <span>{movie.year || 'N/A'}</span>
+                        {movie.rating > 0 && (
+                          <>
+                            <span>•</span>
+                            <span style={{ color: 'var(--accent-gold)', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                              <Star size={10} fill="currentColor" /> {movie.rating.toFixed(1)}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
-                  ))
-                )}
-              </div>
-            )}
+                  </div>
+                ))
+              )}
+            </div>
           </div>
-
-          {/* + LOG FILM Signature Crimson Button */}
-          <button className="cf-log-btn" onClick={() => onOpenQuickLog(null)}>
-            <Plus size={15} strokeWidth={3} />
-            <span>LOG FILM</span>
-          </button>
         </div>
-      </div>
-    </header>
+      )}
+    </>
   );
 }

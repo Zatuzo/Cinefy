@@ -11,6 +11,32 @@
   }
 }
 
+.cf-main-wrapper {
+  margin-left: 78px;
+  width: calc(100% - 78px);
+  box-sizing: border-box;
+}
+
+.cf-container {
+  max-width: 1680px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 24px 32px 40px 32px;
+}
+
+@media (max-width: 1080px) {
+  .cf-container {
+    padding: 16px 20px 100px 20px;
+  }
+}
+
+@media (max-width: 767px) {
+  .cf-main-wrapper {
+    margin-left: 0;
+    width: 100%;
+  }
+}
+
 .cf-container > div {
   animation: viewFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
@@ -611,4 +637,78 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
+}
+
+/* Guest Onboarding / Demo Mode Banner */
+.onboarding-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(251, 54, 64, 0.3);
+}
+
+.onboarding-banner-text {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13px;
+  color: #e2e8f0;
+}
+
+.onboarding-banner-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(251, 54, 64, 0.18);
+  border: 1px solid rgba(251, 54, 64, 0.45);
+  color: #ffffff;
+}
+
+.onboarding-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.onboarding-btn-primary {
+  padding: 7px 13px;
+  border-radius: 8px;
+  border: 1px solid rgba(251, 54, 64, 0.6);
+  background: var(--accent-ruby, #fb3640);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.onboarding-btn-primary:hover {
+  opacity: 0.9;
+}
+
+.onboarding-btn-secondary {
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.onboarding-btn-secondary:hover {
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
 }

@@ -6,15 +6,25 @@ import UploadModal from './components/UploadModal';
 
 import HomeView from './views/HomeView';
 import DiaryView from './views/DiaryView';
+import WatchlistView from './views/WatchlistView';
 import RewindView from './views/RewindView';
 import MixesView from './views/MixesView';
-import SemanticView from './views/SemanticView';
 import AnalyticsView from './views/AnalyticsView';
 
 import userLibrary from './data/userLibrary.json';
 
+const TAB_TITLES = {
+  home: 'Cinefy • Home',
+  diary: 'Cinefy • Diary',
+  watchlist: 'Cinefy • Watchlist',
+  mixes: 'Cinefy • Mixes',
+  semantic: 'Cinefy • Semantic',
+  analytics: 'Cinefy • Analytics',
+  rewind: 'Cinefy • Rewind'
+};
+
 // Helper to determine if two movie references match
-export function isSameFilm(f1, f2) {
+function isSameFilm(f1, f2) {
   if (!f1 || !f2) return false;
   // 1. Direct ID match
   if (f1.id !== undefined && f2.id !== undefined && f1.id !== null && f2.id !== null) {
@@ -31,10 +41,35 @@ export function isSameFilm(f1, f2) {
   return false;
 }
 
+function normalizeDemoDiary() {
+  return (userLibrary.diary || []).map((item, idx) => ({
+    ...item,
+    id: item.id !== undefined && item.id !== null ? item.id : `log_${idx}_${Date.now()}`
+  }));
+}
+
 export default function App() {
+  const [libraryMode, setLibraryMode] = useState(() => {
+    try {
+      const savedMode = localStorage.getItem('cinefy_library_mode');
+      if (savedMode === 'demo' || savedMode === 'user' || savedMode === 'empty') {
+        return savedMode;
+      }
+      const savedDiary = localStorage.getItem('cinefy_diary');
+      if (savedDiary) {
+        const parsed = JSON.parse(savedDiary);
+        if (Array.isArray(parsed) && parsed.length > 0) return 'user';
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'demo';
+  });
+
   // Initialize from bundled userLibrary or localStorage
   const [diary, setDiary] = useState(() => {
     try {
+      if (localStorage.getItem('cinefy_library_mode') === 'empty') return [];
       const saved = localStorage.getItem('cinefy_diary');
       if (saved) {
         const parsed = JSON.parse(saved);
@@ -48,14 +83,12 @@ export default function App() {
     } catch (e) {
       console.warn("Could not read diary from localStorage:", e);
     }
-    return (userLibrary.diary || []).map((item, idx) => ({
-      ...item,
-      id: item.id !== undefined && item.id !== null ? item.id : `log_${idx}_${Date.now()}`
-    }));
+    return normalizeDemoDiary();
   });
 
   const [watchlist, setWatchlist] = useState(() => {
     try {
+      if (localStorage.getItem('cinefy_library_mode') === 'empty') return [];
       const saved = localStorage.getItem('cinefy_watchlist');
       if (saved) return JSON.parse(saved);
     } catch (e) {
@@ -77,6 +110,13 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [currentTab]);
 
+  // Dynamic browser tab title based on active view
+  useEffect(() => {
+    if (!isQuickLogOpen) {
+      document.title = TAB_TITLES[currentTab] || 'Cinefy';
+    }
+  }, [currentTab, isQuickLogOpen]);
+
   // Save to localStorage whenever diary or watchlist updates
   useEffect(() => {
     try {
@@ -85,6 +125,14 @@ export default function App() {
       console.warn("Failed to persist diary to localStorage:", e);
     }
   }, [diary]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('cinefy_library_mode', libraryMode);
+    } catch (e) {
+      console.warn("Failed to persist libraryMode to localStorage:", e);
+    }
+  }, [libraryMode]);
 
   useEffect(() => {
     try {
@@ -162,6 +210,19 @@ export default function App() {
     if (newWatchlist && newWatchlist.length > 0) {
       setWatchlist(newWatchlist);
     }
+    setLibraryMode('user');
+  };
+
+  const handleLoadDemoProfile = () => {
+    setDiary(normalizeDemoDiary());
+    setWatchlist(userLibrary.watchlist || []);
+    setLibraryMode('demo');
+  };
+
+  const handleClearLocalData = () => {
+    setDiary([]);
+    setWatchlist([]);
+    setLibraryMode('empty');
   };
 
   const handleOpenQuickLog = (film = null) => {
@@ -182,6 +243,9 @@ export default function App() {
         setTab={setCurrentTab}
         onOpenQuickLog={() => handleOpenQuickLog(null)}
         onOpenUpload={() => setIsUploadOpen(true)}
+        onLoadDemoProfile={handleLoadDemoProfile}
+        onClearLocalData={handleClearLocalData}
+        libraryMode={libraryMode}
         onSelectMovie={(m) => handleOpenQuickLog(m)}
         totalFilms={diary.length}
         watchlistCount={watchlist.length}
@@ -194,6 +258,10 @@ export default function App() {
             <HomeView
               diary={diary}
               watchlist={watchlist}
+              libraryMode={libraryMode}
+              onOpenUpload={() => setIsUploadOpen(true)}
+              onLoadDemoProfile={handleLoadDemoProfile}
+              onClearLocalData={handleClearLocalData}
               onSelectMovie={handleOpenQuickLog}
               onSelectMix={handleSelectMix}
               onNavigate={setCurrentTab}
@@ -215,19 +283,23 @@ export default function App() {
             />
           )}
 
+          {(currentTab === 'watchlist' || currentTab === 'semantic') && (
+            <WatchlistView
+              watchlist={watchlist}
+              diary={diary}
+              onSelectMovie={handleOpenQuickLog}
+              onRemoveFromWatchlist={(film) => {
+                setWatchlist(prev => prev.filter(w => !isSameFilm(w, film)));
+              }}
+            />
+          )}
+
           {currentTab === 'mixes' && (
             <MixesView
               diary={diary}
               watchlist={watchlist}
               onSelectMovie={handleOpenQuickLog}
               activeMix={activeMix}
-            />
-          )}
-
-          {currentTab === 'semantic' && (
-            <SemanticView
-              watchlist={watchlist}
-              onSelectMovie={handleOpenQuickLog}
             />
           )}
 
