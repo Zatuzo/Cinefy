@@ -15,12 +15,19 @@ const SLOT_META = {
   3: { badge: '03 • Warm', tone: 'warm' }
 };
 
-export default function RotationBoard({ userId, watchlist = [], onSelectMovie }) {
+const RUNTIME_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'short', label: '< 105m' },
+  { id: 'epic', label: '135m+' }
+];
+
+export default function RotationBoard({ userId, watchlist = [], diary = [], onSelectMovie }) {
   const [cycle, setCycle] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [rerollingSlots, setRerollingSlots] = useState({});
   const [togglingSlots, setTogglingSlots] = useState({});
+  const [runtimeFilter, setRuntimeFilter] = useState('all');
 
   useEffect(() => {
     let mounted = true;
@@ -41,7 +48,7 @@ export default function RotationBoard({ userId, watchlist = [], onSelectMovie })
   const handleStartCycle = async () => {
     setIsGenerating(true);
     try {
-      const next = await generateRotation(userId, watchlist);
+      const next = await generateRotation(userId, watchlist, { diary, runtimeFilter });
       setCycle(next);
     } finally {
       setIsGenerating(false);
@@ -52,7 +59,7 @@ export default function RotationBoard({ userId, watchlist = [], onSelectMovie })
     if (!cycle?.id || rerollingSlots[slotNum]) return;
     setRerollingSlots((prev) => ({ ...prev, [slotNum]: true }));
     try {
-      const updated = await rerollSlot(cycle.id, slotNum, watchlist);
+      const updated = await rerollSlot(cycle.id, slotNum, watchlist, { diary, runtimeFilter });
       if (updated) {
         setCycle((prev) => {
           if (!prev) return updated;
@@ -100,17 +107,32 @@ export default function RotationBoard({ userId, watchlist = [], onSelectMovie })
           </p>
         </div>
 
-        {showStartButton && (
-          <button
-            type="button"
-            className="btn-primary rotation-start-btn"
-            onClick={handleStartCycle}
-            disabled={isGenerating}
-          >
-            <Sparkles size={15} />
-            <span>{isGenerating ? 'Curating Trio...' : 'Start New Cycle'}</span>
-          </button>
-        )}
+        <div className="rotation-board-controls">
+          <div className="rotation-runtime-toggle" role="group" aria-label="Runtime filter">
+            {RUNTIME_FILTERS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`rotation-runtime-btn ${runtimeFilter === opt.id ? 'is-active' : ''}`}
+                onClick={() => setRuntimeFilter(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {showStartButton && (
+            <button
+              type="button"
+              className="btn-primary rotation-start-btn"
+              onClick={handleStartCycle}
+              disabled={isGenerating}
+            >
+              <Sparkles size={15} />
+              <span>{isGenerating ? 'Curating Trio...' : 'Start New Cycle'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {isLoading ? (

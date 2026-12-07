@@ -14,7 +14,9 @@ import {
   Layers, 
   CheckCircle2,
   Compass,
-  ArrowUpRight
+  ArrowUpRight,
+  Repeat,
+  Zap
 } from 'lucide-react';
 import MovieCard from '../components/MovieCard';
 import { DAY_ORDER } from '../config';
@@ -31,7 +33,7 @@ function formatMonthLabel(monthStr) {
   return `${MONTH_FULL_NAMES[monthIdx] || month} ${year}`;
 }
 
-export default function AnalyticsView({ diary = [], onSelectMovie }) {
+export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovie }) {
   // 1. Time Range Filter: 'ALL' | '12M' | 'YTD' | '90D'
   const [timeRange, setTimeRange] = useState('ALL');
   const [hoveredDataPoint, setHoveredDataPoint] = useState(null);
@@ -251,6 +253,102 @@ export default function AnalyticsView({ diary = [], onSelectMovie }) {
       archetype
     };
   }, [numericMean, topDecade, leadingGenre]);
+
+  // 8. Rewatch Rating Shifts
+  const rewatchShifts = useMemo(() => {
+    const groups = {};
+    diary.forEach(f => {
+      const tmdbKey = f.tmdbId || f.tmdb_id;
+      const titleKey = (f.name || f.Name || f.title || '').trim().toLowerCase();
+      const key = tmdbKey ? `tmdb:${tmdbKey}` : (titleKey ? `title:${titleKey}` : null);
+      if (!key) return;
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(f);
+    });
+
+    return Object.values(groups)
+      .filter(entries => entries.length >= 2)
+      .map(entries => {
+        const sorted = [...entries].sort((a, b) => {
+          const dA = new Date(a.date || a.Watched_Date || a.Date || 0).getTime();
+          const dB = new Date(b.date || b.Watched_Date || b.Date || 0).getTime();
+          return dA - dB;
+        });
+        const first = sorted[0];
+        const latest = sorted[sorted.length - 1];
+        const rated = sorted.filter(e => e.rating || e.Rating);
+        const firstRating = rated.length > 0 ? Number(rated[0].rating || rated[0].Rating) : null;
+        const latestRating = rated.length > 0 ? Number(rated[rated.length - 1].rating || rated[rated.length - 1].Rating) : null;
+        const delta = firstRating !== null && latestRating !== null ? Number((latestRating - firstRating).toFixed(1)) : null;
+
+        return {
+          title: latest.name || latest.Name || latest.title || 'Untitled',
+          year: latest.year || latest.Year,
+          count: sorted.length,
+          firstRating,
+          latestRating,
+          delta,
+          latestEntry: latest,
+          latestDate: latest.date || latest.Watched_Date || latest.Date || ''
+        };
+      })
+      .sort((a, b) => {
+        const absA = a.delta !== null ? Math.abs(a.delta) : -1;
+        const absB = b.delta !== null ? Math.abs(b.delta) : -1;
+        if (absB !== absA) return absB - absA;
+        return new Date(b.latestDate || 0).getTime() - new Date(a.latestDate || 0).getTime();
+      })
+      .slice(0, 8);
+  }, [diary]);
+
+  // 9. Watchlist Burn-Down Velocity
+  const burnDownData = useMemo(() => {
+    const buildStats = (extractKeys) => {
+      const map = {};
+      diary.forEach(f => {
+        extractKeys(f).forEach(k => {
+          if (!map[k]) map[k] = { name: k, watched: 0, remaining: 0 };
+          map[k].watched += 1;
+        });
+      });
+      watchlist.forEach(f => {
+        extractKeys(f).forEach(k => {
+          if (!map[k]) map[k] = { name: k, watched: 0, remaining: 0 };
+          map[k].remaining += 1;
+        });
+      });
+
+      const items = Object.values(map)
+        .map(item => {
+          const total = item.watched + item.remaining;
+          const pctCleared = total > 0 ? Math.round((item.watched / total) * 100) : 0;
+          return { ...item, total, pctCleared };
+        })
+        .filter(item => item.total >= 2)
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 6);
+
+      const fastest = items
+        .filter(i => i.watched > 0)
+        .sort((a, b) => b.pctCleared - a.pctCleared || b.watched - a.watched)[0] || null;
+
+      return { items, fastest };
+    };
+
+    const genres = buildStats(f => {
+      const gStr = f.genre || f.Genre;
+      if (!gStr) return [];
+      return gStr.split(',').map(g => g.trim()).filter(g => g && g !== 'Cinema');
+    });
+
+    const decades = buildStats(f => {
+      const y = parseInt(f.year || f.Year || (f.release_date || '').slice(0, 4), 10);
+      if (!y || Number.isNaN(y)) return [];
+      return [`${Math.floor(y / 10) * 10}s`];
+    });
+
+    return { genres, decades };
+  }, [diary, watchlist]);
 
   if (diary.length === 0) {
     return (
@@ -892,6 +990,194 @@ export default function AnalyticsView({ diary = [], onSelectMovie }) {
               )}
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* =========================================================
+          7B. TASTE EVOLUTION: REWATCH SHIFTS & WATCHLIST BURN-DOWN
+          ========================================================= */}
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+        gap: '20px',
+        marginTop: '24px',
+        marginBottom: '24px'
+      }}>
+        {/* Card 1: Rewatch Rating Shifts */}
+        <div style={{
+          background: '#141a24',
+          border: '1px solid var(--border-subtle)',
+          borderRadius: 'var(--radius-md)',
+          padding: '22px'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Repeat size={16} color="var(--accent-gold)" />
+              <h3 style={{ fontSize: '15px', fontWeight: '800', color: 'var(--text-primary)' }}>
+                Rewatch Rating Shifts
+              </h3>
+            </div>
+            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+              {rewatchShifts.length} {rewatchShifts.length === 1 ? 'film' : 'films'}
+            </span>
+          </div>
+
+          {rewatchShifts.length === 0 ? (
+            <p style={{ fontSize: '13px', color: 'var(--text-muted)', padding: '12px 0' }}>
+              No rewatched films logged yet.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {rewatchShifts.map((item, idx) => {
+                const deltaColor = item.delta > 0
+                  ? '#10b981'
+                  : item.delta < 0
+                    ? '#fb3640'
+                    : 'var(--text-muted)';
+                const deltaLabel = item.delta === null
+                  ? `${item.count}x`
+                  : item.delta > 0
+                    ? `+${item.delta.toFixed(1)}`
+                    : item.delta < 0
+                      ? item.delta.toFixed(1)
+                      : '0.0';
+
+                return (
+                  <div
+                    key={`${item.title}-${idx}`}
+                    onClick={() => onSelectMovie && onSelectMovie(item.latestEntry)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      padding: '10px 14px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: '#0e121a',
+                      border: '1px solid var(--border-subtle)',
+                      cursor: 'pointer',
+                      transition: 'all var(--transition-fast)'
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = 'var(--border-hover)';
+                      e.currentTarget.style.background = '#161e2b';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = 'var(--border-subtle)';
+                      e.currentTarget.style.background = '#0e121a';
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{
+                        fontSize: '13px',
+                        fontWeight: '700',
+                        color: 'var(--text-primary)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis'
+                      }}>
+                        {item.title} {item.year ? <span style={{ color: 'var(--text-muted)', fontWeight: '500' }}>({item.year})</span> : null}
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                        {item.firstRating !== null && item.latestRating !== null
+                          ? `${item.firstRating.toFixed(1)}★ -> ${item.latestRating.toFixed(1)}★`
+                          : `Revisited ${item.count} times`}
+                      </div>
+                    </div>
+
+                    <div style={{
+                      flexShrink: 0,
+                      padding: '3px 9px',
+                      borderRadius: '4px',
+                      fontSize: '12px',
+                      fontWeight: '800',
+                      color: deltaColor,
+                      background: 'rgba(255, 255, 255, 0.04)',
+                      border: '1px solid var(--border-subtle)'
+                    }}>
+                      {deltaLabel}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Card 2: Watchlist Burn-Down Velocity */}
+        <div style={{
+          background: '#141a24',
+          border: '1px solid var(--border-subtle)',
+          borderRadius: 'var(--radius-md)',
+          padding: '22px'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Zap size={16} color="var(--accent-ruby)" />
+              <h3 style={{ fontSize: '15px', fontWeight: '800', color: 'var(--text-primary)' }}>
+                Watchlist Burn-Down Velocity
+              </h3>
+            </div>
+            {(burnDownData.genres.fastest || burnDownData.decades.fastest) && (
+              <span style={{
+                fontSize: '11px',
+                fontWeight: '700',
+                color: '#10b981',
+                background: 'rgba(16, 185, 129, 0.12)',
+                padding: '3px 8px',
+                borderRadius: 'var(--radius-full)'
+              }}>
+                Fastest: {(burnDownData.genres.fastest?.pctCleared ?? -1) >= (burnDownData.decades.fastest?.pctCleared ?? -1)
+                  ? `${burnDownData.genres.fastest.name} (${burnDownData.genres.fastest.pctCleared}%)`
+                  : `${burnDownData.decades.fastest.name} (${burnDownData.decades.fastest.pctCleared}%)`}
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '16px' }}>
+            {[
+              { label: 'Top Genres', data: burnDownData.genres },
+              { label: 'Top Decades', data: burnDownData.decades }
+            ].map(section => (
+              <div key={section.label}>
+                <div style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '10px' }}>
+                  {section.label}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {section.data.items.map(item => {
+                    const isFastest = section.data.fastest?.name === item.name;
+                    return (
+                      <div key={item.name}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
+                          <span style={{ fontWeight: isFastest ? '800' : '600', color: isFastest ? '#10b981' : 'var(--text-primary)' }}>
+                            {item.name}
+                          </span>
+                          <span style={{ color: 'var(--text-secondary)', fontSize: '11px' }}>
+                            {item.watched}/{item.total} ({item.pctCleared}% cleared)
+                          </span>
+                        </div>
+                        <div style={{
+                          height: '6px',
+                          borderRadius: 'var(--radius-full)',
+                          background: '#0e121a',
+                          overflow: 'hidden',
+                          border: '1px solid var(--border-subtle)'
+                        }}>
+                          <div style={{
+                            width: `${item.pctCleared}%`,
+                            height: '100%',
+                            background: isFastest ? '#10b981' : 'var(--accent-ruby)',
+                            borderRadius: 'var(--radius-full)',
+                            transition: 'width 0.3s ease'
+                          }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
 

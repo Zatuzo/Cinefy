@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import MovieCard from '../components/MovieCard';
 import PosterImage from '../components/PosterImage';
-import { fetchMovieMetadataByName } from '../services/tmdb';
+import { fetchMovieMetadataByName, fetchMovieDetailsById } from '../services/tmdb';
 import { ChevronRight, ChevronLeft, Sparkles, Dices, Plus, Bookmark, Compass, TrendingUp, Star, Film, RefreshCw, Play } from 'lucide-react';
 
 // Deterministic daily index based on date string (YYYY-MM-DD)
@@ -79,6 +79,156 @@ function ScrollableRail({ children }) {
           <ChevronRight size={20} />
         </button>
       )}
+    </div>
+  );
+}
+
+function toW780Backdrop(urlOrPath) {
+  if (!urlOrPath) return null;
+  if (urlOrPath.startsWith('http')) {
+    return urlOrPath.replace(/\/t\/p\/w\d+\//, '/t/p/w780/');
+  }
+  return `https://image.tmdb.org/t/p/w780${urlOrPath.startsWith('/') ? '' : '/'}${urlOrPath}`;
+}
+
+function RailExpandCard({ movie, onSelect, progressPct = null }) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [meta, setMeta] = useState(null);
+  const hoverTimerRef = useRef(null);
+
+  const title = movie.title || movie.name || movie.Name || 'Untitled';
+  const year = movie.year || movie.Year || (movie.release_date ? parseInt(movie.release_date.split('-')[0], 10) : null);
+  const posterUrl = movie.poster || movie.posterUrl || (movie.poster_path ? `https://image.tmdb.org/t/p/w500${movie.poster_path}` : null);
+  const rawBackdrop = movie.backdrop_path || movie.backdrop || movie.backdropUrl || meta?.backdrop || null;
+  const backdropUrl = toW780Backdrop(rawBackdrop) || posterUrl;
+  const overview = movie.overview || meta?.overview || '';
+  const userRating = movie.rating || movie.Rating || null;
+  const tmdbRating = movie.voteAverage || movie.vote_average || meta?.voteAverage || null;
+  const displayRating = userRating
+    ? `★ ${Number(userRating).toFixed(1)}`
+    : (tmdbRating ? `★ ${Number(tmdbRating).toFixed(1)}` : null);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    };
+  }, []);
+
+  const handleMouseEnter = () => {
+    if (typeof window !== 'undefined' && window.matchMedia && !window.matchMedia('(hover: hover)').matches) {
+      return;
+    }
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = setTimeout(async () => {
+      setIsExpanded(true);
+      if (!rawBackdrop && !meta) {
+        try {
+          const tmdbId = movie.tmdbId || movie.id;
+          const fetched = tmdbId && Number.isFinite(Number(tmdbId))
+            ? await fetchMovieDetailsById(Number(tmdbId))
+            : await fetchMovieMetadataByName(title, year);
+          if (fetched) setMeta(fetched);
+        } catch {
+          // ignore metadata fetch errors
+        }
+      }
+    }, 250);
+  };
+
+  const handleMouseLeave = () => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setIsExpanded(false);
+  };
+
+  const buildPayload = (autoPlay = false) => ({
+    ...movie,
+    ...(meta || {}),
+    title,
+    name: title,
+    year,
+    poster: posterUrl,
+    posterUrl,
+    backdrop: backdropUrl,
+    ...(autoPlay ? { autoPlay: true } : {})
+  });
+
+  return (
+    <div
+      className={`rail-expand-card${isExpanded ? ' is-expanded' : ''}`}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      onClick={() => onSelect && onSelect(buildPayload(progressPct !== null))}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect && onSelect(buildPayload(progressPct !== null));
+        }
+      }}
+    >
+      <div className="rail-expand-media">
+        <div className="rail-expand-poster">
+          <PosterImage src={posterUrl} name={title} year={year} />
+        </div>
+        {backdropUrl && (
+          <img
+            className="rail-expand-backdrop"
+            src={backdropUrl}
+            alt={title}
+            loading="lazy"
+          />
+        )}
+
+        {progressPct !== null && (
+          <>
+            <div className="continue-watching-play-badge">
+              <Play size={12} fill="currentColor" />
+            </div>
+            <div className="continue-watching-progress-track">
+              <div className="continue-watching-progress-fill" style={{ width: `${progressPct}%` }} />
+            </div>
+          </>
+        )}
+
+        <div className="rail-expand-overlay">
+          <div className="rail-expand-meta">
+            <span className="rail-expand-title">{title}</span>
+            <div className="rail-expand-sub">
+              {year && <span>{year}</span>}
+              {displayRating && <span className="rail-expand-rating">{displayRating}</span>}
+            </div>
+          </div>
+          {overview && <p className="rail-expand-overview">{overview}</p>}
+          <div className="rail-expand-actions">
+            <button
+              type="button"
+              className="rail-expand-btn primary"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect && onSelect(buildPayload(true));
+              }}
+            >
+              <Play size={11} fill="currentColor" />
+              <span>Watch</span>
+            </button>
+            <button
+              type="button"
+              className="rail-expand-btn secondary"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect && onSelect(buildPayload(false));
+              }}
+            >
+              <span>Details / Log</span>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="rail-expand-caption">{title}</div>
     </div>
   );
 }
@@ -623,7 +773,7 @@ export default function HomeView({
 
         <ScrollableRail>
           {recentFilms.map(film => (
-            <MovieCard
+            <RailExpandCard
               key={film.id || film.name}
               movie={film}
               onSelect={onSelectMovie}
@@ -647,38 +797,18 @@ export default function HomeView({
               const pct = item.durationSeconds > 0
                 ? Math.min(100, Math.max(4, Math.round((item.progressSeconds / item.durationSeconds) * 100)))
                 : 15;
-              const year = item.release_date ? parseInt(item.release_date.split('-')[0], 10) : null;
-              const posterUrl = item.poster || (item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : null);
 
               return (
-                <div
+                <RailExpandCard
                   key={item.id}
-                  className="continue-watching-card"
-                  onClick={() => onSelectMovie && onSelectMovie({
-                    id: item.id,
+                  movie={{
+                    ...item,
                     tmdbId: item.id,
-                    title: item.title,
-                    name: item.title,
-                    year,
-                    poster: posterUrl,
-                    posterUrl,
-                    progressSeconds: item.progressSeconds,
-                    autoPlay: true
-                  })}
-                  role="button"
-                  tabIndex={0}
-                >
-                  <div className="continue-watching-poster">
-                    <PosterImage src={posterUrl} name={item.title} year={year} />
-                    <div className="continue-watching-play-badge">
-                      <Play size={12} fill="currentColor" />
-                    </div>
-                    <div className="continue-watching-progress-track">
-                      <div className="continue-watching-progress-fill" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                  <div className="continue-watching-title">{item.title}</div>
-                </div>
+                    name: item.title
+                  }}
+                  progressPct={pct}
+                  onSelect={onSelectMovie}
+                />
               );
             })}
           </ScrollableRail>
@@ -721,7 +851,7 @@ export default function HomeView({
 
           <ScrollableRail>
             {watchlistQueue.map(film => (
-              <MovieCard
+              <RailExpandCard
                 key={film.id || film.name}
                 movie={film}
                 onSelect={onSelectMovie}

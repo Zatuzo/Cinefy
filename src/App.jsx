@@ -1,12 +1,15 @@
 // src/App.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import CinefyNavbar from './components/CinefyNavbar';
 import QuickLogModal from './components/QuickLogModal';
+import { markActiveSlotCompletedByFilm } from './services/rotationService';
 import UploadModal from './components/UploadModal';
+import { supabase, isSupabaseConfigured } from './services/supabaseClient';
 
 import HomeView from './views/HomeView';
 import DiaryView from './views/DiaryView';
 import WatchlistView from './views/WatchlistView';
+import SemanticView from './views/SemanticView';
 import RewindView from './views/RewindView';
 import MixesView from './views/MixesView';
 import AnalyticsView from './views/AnalyticsView';
@@ -46,6 +49,69 @@ function normalizeDemoDiary() {
     ...item,
     id: item.id !== undefined && item.id !== null ? item.id : `log_${idx}_${Date.now()}`
   }));
+}
+
+function getTmdbId(film) {
+  if (!film) return null;
+  const raw = film.tmdbId ?? film.tmdb_id ?? film.id;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 2147483647) return null;
+  return parsed;
+}
+
+function readContinueWatching() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('cinefy_continue_watching') || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+}
+
+function buildLibraryRow(userId, item, status, progressSeconds = 0) {
+  const tmdbId = getTmdbId(item);
+  if (!userId || !tmdbId) return null;
+  const yearVal = Number.parseInt(
+    item.year || item.Year || (item.release_date ? String(item.release_date).slice(0, 4) : ''),
+    10
+  );
+  const isWatched = status === 'watched';
+  return {
+    user_id: userId,
+    tmdb_id: tmdbId,
+    title: item.name || item.Name || item.title || 'Untitled',
+    year: Number.isInteger(yearVal) && yearVal > 0 ? yearVal : null,
+    status,
+    rating: isWatched && item.rating !== undefined && item.rating !== null && item.rating !== ''
+      ? Number(item.rating)
+      : null,
+    watched_date: isWatched ? (item.watchedDate || item.watched_date || item.Date || null) : null,
+    review: isWatched ? (item.review || item.Review || null) : null,
+    progress_seconds: Math.max(0, Math.round(Number(progressSeconds || item.progressSeconds || item.progress_seconds || 0) || 0)),
+    updated_at: new Date().toISOString()
+  };
+}
+
+function buildDiaryEntryRow(userId, item) {
+  if (!userId || !item?.id) return null;
+  const yearVal = Number.parseInt(
+    item.year || item.Year || (item.release_date ? String(item.release_date).slice(0, 4) : ''),
+    10
+  );
+  return {
+    user_id: userId,
+    entry_id: String(item.id),
+    tmdb_id: getTmdbId(item) || null,
+    title: item.name || item.Name || item.title || 'Untitled',
+    year: Number.isInteger(yearVal) && yearVal > 0 ? yearVal : null,
+    rating: item.rating !== undefined && item.rating !== null && item.rating !== ''
+      ? Number(item.rating)
+      : null,
+    watched_date: item.watchedDate || item.watched_date || item.Date || null,
+    review: item.review || item.Review || null,
+    rewatch: Boolean(item.rewatch),
+    updated_at: new Date().toISOString()
+  };
 }
 
 export default function App() {
@@ -105,6 +171,336 @@ export default function App() {
   const [quickLogFilm, setQuickLogFilm] = useState(null);
   const [isUploadOpen, setIsUploadOpen] = useState(false);
 
+  // Optional Supabase Auth & Cloud Sync
+  const [user, setUser] = useState(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const diaryRef = useRef(diary);
+  const watchlistRef = useRef(watchlist);
+  const libraryModeRef = useRef(libraryMode);
+  const syncedUserIdRef = useRef(null);
+
+  useEffect(() => { diaryRef.current = diary; }, [diary]);
+  useEffect(() => { watchlistRef.current = watchlist; }, [watchlist]);
+  useEffect(() => { libraryModeRef.current = libraryMode; }, [libraryMode]);
+
+  const upsertRowsToCloud = useCallback(async (rows) => {
+    if (!supabase || !rows || rows.length === 0) return;
+    const { error } = await supabase
+      .from('user_library')
+      .upsert(rows, { onConflict: 'user_id,tmdb_id' });
+    if (error) {
+      console.warn('Supabase user_library upsert error:', error.message);
+    }
+  }, []);
+
+  const deleteFromCloud = useCallback(async (userId, tmdbId) => {
+    if (!supabase || !userId || !tmdbId) return;
+    const { error } = await supabase
+      .from('user_library')
+      .delete()
+      .eq('user_id', userId)
+      .eq('tmdb_id', tmdbId);
+    if (error) {
+      console.warn('Supabase user_library delete error:', error.message);
+    }
+  }, []);
+
+  const upsertDiaryEntriesToCloud = useCallback(async (rows) => {
+    if (!supabase || !rows || rows.length === 0) return;
+    const { error } = await supabase
+      .from('diary_entries')
+      .upsert(rows, { onConflict: 'user_id,entry_id' });
+    if (error) {
+      console.warn('Supabase diary_entries upsert error:', error.message);
+    }
+  }, []);
+
+  const deleteDiaryEntryFromCloud = useCallback(async (userId, entryId) => {
+    if (!supabase || !userId || !entryId) return;
+    const { error } = await supabase
+      .from('diary_entries')
+      .delete()
+      .eq('user_id', userId)
+      .eq('entry_id', String(entryId));
+    if (error) {
+      console.warn('Supabase diary_entries delete error:', error.message);
+    }
+  }, []);
+
+  const syncWithCloud = useCallback(async (authUser) => {
+    if (!supabase || !authUser?.id) return;
+    setIsSyncing(true);
+    try {
+      const [{ data: remoteRows, error }, { data: remoteDiaryRows, error: diaryError }] = await Promise.all([
+        supabase
+          .from('user_library')
+          .select('*')
+          .eq('user_id', authUser.id),
+        supabase
+          .from('diary_entries')
+          .select('*')
+          .eq('user_id', authUser.id)
+      ]);
+
+      if (error) {
+        console.warn('Supabase user_library fetch error:', error.message);
+        return;
+      }
+      if (diaryError) {
+        console.warn('Supabase diary_entries fetch error:', diaryError.message);
+      }
+
+      const rows = Array.isArray(remoteRows) ? remoteRows : [];
+      const diaryRows = Array.isArray(remoteDiaryRows) ? remoteDiaryRows : [];
+
+      if (diaryRows.length > 0) {
+        setDiary((prev) => {
+          const next = [...prev];
+          for (const row of diaryRows) {
+            const existingIdx = next.findIndex((item) => String(item.id) === String(row.entry_id));
+            const mapped = {
+              id: row.entry_id,
+              tmdbId: row.tmdb_id || undefined,
+              name: row.title || 'Untitled',
+              title: row.title || 'Untitled',
+              year: row.year || undefined,
+              rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : undefined,
+              watchedDate: row.watched_date || undefined,
+              review: row.review || undefined,
+              rewatch: Boolean(row.rewatch)
+            };
+            if (existingIdx >= 0) {
+              next[existingIdx] = { ...next[existingIdx], ...mapped };
+            } else {
+              next.unshift(mapped);
+            }
+          }
+          return next;
+        });
+      }
+
+      if (rows.length > 0 || diaryRows.length > 0) {
+        // 1. Merge remote watched & watchlist rows into local state
+        const remoteWatched = rows.filter((r) => r.status === 'watched');
+        const remoteWatchlist = rows.filter((r) => r.status === 'watchlist');
+
+        if (remoteWatched.length > 0 && diaryRows.length === 0) {
+          setDiary((prev) => {
+            const next = [...prev];
+            for (const row of remoteWatched) {
+              const existingIdx = next.findIndex((item) => getTmdbId(item) === row.tmdb_id);
+              const mapped = {
+                id: row.tmdb_id,
+                tmdbId: row.tmdb_id,
+                name: row.title || 'Untitled',
+                title: row.title || 'Untitled',
+                year: row.year || undefined,
+                rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : undefined,
+                watchedDate: row.watched_date || undefined,
+                review: row.review || undefined
+              };
+              if (existingIdx >= 0) {
+                next[existingIdx] = { ...next[existingIdx], ...mapped };
+              } else {
+                next.unshift(mapped);
+              }
+            }
+            return next;
+          });
+        }
+
+        if (remoteWatchlist.length > 0) {
+          setWatchlist((prev) => {
+            const next = [...prev];
+            for (const row of remoteWatchlist) {
+              const inDiary = diaryRef.current.some((d) => getTmdbId(d) === row.tmdb_id) ||
+                remoteWatched.some((w) => w.tmdb_id === row.tmdb_id);
+              if (inDiary) continue;
+              if (!next.some((w) => getTmdbId(w) === row.tmdb_id)) {
+                next.unshift({
+                  id: row.tmdb_id,
+                  tmdbId: row.tmdb_id,
+                  name: row.title || 'Untitled',
+                  year: row.year || undefined
+                });
+              }
+            }
+            return next;
+          });
+        }
+
+        // 2. Merge remote progress_seconds into cinefy_continue_watching
+        const progressRows = rows.filter((r) => Number(r.progress_seconds) > 0);
+        if (progressRows.length > 0) {
+          const localCw = readContinueWatching();
+          const cwMap = new Map();
+          for (const item of localCw) {
+            const tid = getTmdbId(item);
+            if (tid) cwMap.set(tid, item);
+          }
+          let changed = false;
+          for (const row of progressRows) {
+            const existing = cwMap.get(row.tmdb_id);
+            const remoteSec = Number(row.progress_seconds) || 0;
+            if (!existing || remoteSec > (Number(existing.progressSeconds) || 0)) {
+              cwMap.set(row.tmdb_id, {
+                ...(existing || {}),
+                id: row.tmdb_id,
+                title: existing?.title || row.title || 'Untitled',
+                release_date: existing?.release_date || (row.year ? `${row.year}-01-01` : ''),
+                progressSeconds: remoteSec,
+                durationSeconds: existing?.durationSeconds || Math.max(remoteSec + 60, 1),
+                updatedAt: row.updated_at || new Date().toISOString()
+              });
+              changed = true;
+            }
+          }
+          if (changed) {
+            try {
+              localStorage.setItem('cinefy_continue_watching', JSON.stringify(Array.from(cwMap.values()).slice(0, 20)));
+              window.dispatchEvent(new Event('cinefy:continue-watching-updated'));
+            } catch {
+              // ignore storage errors
+            }
+          }
+        }
+
+        if (libraryModeRef.current === 'empty') {
+          setLibraryMode('user');
+        }
+      }
+
+      // 3. Upsert local user library & continue watching progress to cloud
+      const cwList = readContinueWatching();
+      const progressByTmdb = new Map();
+      for (const cw of cwList) {
+        const tid = getTmdbId(cw);
+        if (tid) progressByTmdb.set(tid, Number(cw.progressSeconds) || 0);
+      }
+
+      const upsertMap = new Map();
+      if (libraryModeRef.current !== 'demo') {
+        for (const item of watchlistRef.current) {
+          const tid = getTmdbId(item);
+          const row = tid ? buildLibraryRow(authUser.id, item, 'watchlist', progressByTmdb.get(tid) || 0) : null;
+          if (row) upsertMap.set(row.tmdb_id, row);
+        }
+        for (const item of diaryRef.current) {
+          const tid = getTmdbId(item);
+          const row = tid ? buildLibraryRow(authUser.id, item, 'watched', progressByTmdb.get(tid) || 0) : null;
+          if (row) upsertMap.set(row.tmdb_id, row);
+        }
+      }
+      for (const cw of cwList) {
+        const tid = getTmdbId(cw);
+        if (tid && !upsertMap.has(tid)) {
+          const row = buildLibraryRow(authUser.id, cw, 'watching', cw.progressSeconds || 0);
+          if (row) upsertMap.set(row.tmdb_id, row);
+        }
+      }
+
+      if (upsertMap.size > 0) {
+        await upsertRowsToCloud(Array.from(upsertMap.values()));
+      }
+      if (libraryModeRef.current !== 'demo' && diaryRef.current.length > 0) {
+        const diaryEntryRows = diaryRef.current
+          .map((item) => buildDiaryEntryRow(authUser.id, item))
+          .filter(Boolean);
+        if (diaryEntryRows.length > 0) {
+          await upsertDiaryEntriesToCloud(diaryEntryRows);
+        }
+      }
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [upsertRowsToCloud, upsertDiaryEntriesToCloud]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      const sessionUser = data?.session?.user || null;
+      setUser(sessionUser);
+      if (sessionUser && syncedUserIdRef.current !== sessionUser.id) {
+        syncedUserIdRef.current = sessionUser.id;
+        syncWithCloud(sessionUser);
+      }
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      const sessionUser = session?.user || null;
+      setUser(sessionUser);
+      if (sessionUser) {
+        if (syncedUserIdRef.current !== sessionUser.id) {
+          syncedUserIdRef.current = sessionUser.id;
+          syncWithCloud(sessionUser);
+        }
+      } else {
+        syncedUserIdRef.current = null;
+      }
+    });
+
+    return () => {
+      active = false;
+      authListener?.subscription?.unsubscribe();
+    };
+  }, [syncWithCloud]);
+
+  // Sync continue-watching progress updates to cloud when signed in
+  useEffect(() => {
+    if (!user?.id || !supabase) return;
+    const handleContinueWatchingUpdate = (event) => {
+      const cwList = readContinueWatching();
+      const targetTmdbId = Number(event?.detail?.tmdbId || 0) || null;
+      const targets = targetTmdbId
+        ? cwList.filter((cw) => getTmdbId(cw) === targetTmdbId)
+        : cwList.slice(0, 1);
+      const rows = [];
+      for (const cw of targets) {
+        const tid = getTmdbId(cw);
+        if (!tid) continue;
+        const inDiary = diaryRef.current.some((d) => getTmdbId(d) === tid);
+        const inWatchlist = watchlistRef.current.some((w) => getTmdbId(w) === tid);
+        const status = inDiary ? 'watched' : (inWatchlist ? 'watchlist' : 'watching');
+        const source = inDiary
+          ? diaryRef.current.find((d) => getTmdbId(d) === tid)
+          : (inWatchlist ? watchlistRef.current.find((w) => getTmdbId(w) === tid) : cw);
+        const row = buildLibraryRow(user.id, source || cw, status, cw.progressSeconds || 0);
+        if (row) rows.push(row);
+      }
+      if (rows.length > 0) {
+        upsertRowsToCloud(rows);
+      }
+    };
+    window.addEventListener('cinefy:continue-watching-updated', handleContinueWatchingUpdate);
+    return () => window.removeEventListener('cinefy:continue-watching-updated', handleContinueWatchingUpdate);
+  }, [user, upsertRowsToCloud]);
+
+  const handleSignInEmail = async (email) => {
+    if (!supabase) return { error: { message: 'Supabase is not configured' } };
+    return supabase.auth.signInWithOtp({
+      email,
+      options: { emailRedirectTo: window.location.origin }
+    });
+  };
+
+  const handleSignInGoogle = async () => {
+    if (!supabase) return { error: { message: 'Supabase is not configured' } };
+    return supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.origin }
+    });
+  };
+
+  const handleSignOut = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    syncedUserIdRef.current = null;
+    setUser(null);
+  };
+
   // Sync QuickLogModal with ?movie=<tmdbId> on initial load and popstate
   useEffect(() => {
     const syncFromUrl = () => {
@@ -163,63 +559,110 @@ export default function App() {
 
   // CRUD: Save or Log Film (Supports both editing a specific screening AND logging new rewatches)
   const handleSaveFilm = (filmData, isEditing = false, entryIdToUpdate = null) => {
+    const existingEntry = isEditing && entryIdToUpdate
+      ? diaryRef.current.find(item => item.id === entryIdToUpdate)
+      : null;
+    const hasBeenLoggedBefore = diaryRef.current.some(item => isSameFilm(item, filmData));
+    const savedEntry = isEditing && entryIdToUpdate
+      ? { ...(existingEntry || {}), ...filmData, id: entryIdToUpdate }
+      : {
+          ...filmData,
+          id: filmData.id && !diaryRef.current.some(p => p.id === filmData.id)
+            ? filmData.id
+            : `log_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+          rewatch: filmData.rewatch !== undefined ? filmData.rewatch : hasBeenLoggedBefore
+        };
+
     setDiary(prev => {
       if (isEditing && entryIdToUpdate) {
         // ONLY update the specific screening entry being edited
         return prev.map(item => item.id === entryIdToUpdate ? { ...item, ...filmData, id: entryIdToUpdate } : item);
       }
 
-      // Check if this movie was logged before to automatically flag as rewatch
-      const hasBeenLoggedBefore = prev.some(item => isSameFilm(item, filmData));
-
-      // Create a brand NEW distinct diary screening event
-      const newEntry = {
-        ...filmData,
-        id: filmData.id && !prev.some(p => p.id === filmData.id) 
-          ? filmData.id 
-          : `log_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        rewatch: filmData.rewatch !== undefined ? filmData.rewatch : hasBeenLoggedBefore
-      };
-
-      return [newEntry, ...prev];
+      return [savedEntry, ...prev];
     });
 
     // Also remove from watchlist if it was queued there
     setWatchlist(prev => prev.filter(w => !isSameFilm(w, filmData)));
+
+    if (user?.id) {
+      const tid = getTmdbId(savedEntry);
+      const cw = tid ? readContinueWatching().find((c) => getTmdbId(c) === tid) : null;
+      const row = buildLibraryRow(user.id, savedEntry, 'watched', cw?.progressSeconds || 0);
+      if (row) upsertRowsToCloud([row]);
+      const diaryRow = buildDiaryEntryRow(user.id, savedEntry);
+      if (diaryRow) upsertDiaryEntriesToCloud([diaryRow]);
+    }
+
+    markActiveSlotCompletedByFilm(filmData, user?.id || null, watchlist);
   };
 
   // CRUD: Delete a Film Log from Diary (Supports deleting a specific screening by ID)
   const handleDeleteFilm = (filmToDelete, specificEntryId = null) => {
     if (!filmToDelete && !specificEntryId) return;
+    const targetFilm = filmToDelete || diary.find(item => item.id === specificEntryId);
+    const targetId = specificEntryId || filmToDelete?.id || targetFilm?.id;
     setDiary(prev => {
-      const targetId = specificEntryId || filmToDelete?.id;
       if (targetId && prev.some(item => item.id === targetId)) {
         return prev.filter(item => item.id !== targetId);
       }
       return prev.filter(item => !isSameFilm(item, filmToDelete));
     });
+    if (user?.id && targetFilm) {
+      if (targetId) {
+        deleteDiaryEntryFromCloud(user.id, targetId);
+      }
+      const tid = getTmdbId(targetFilm);
+      const hasRemainingScreening = tid
+        ? diaryRef.current.some((item) => item.id !== targetId && getTmdbId(item) === tid)
+        : false;
+      if (tid && !hasRemainingScreening) {
+        const stillInWatchlist = watchlistRef.current.some((w) => getTmdbId(w) === tid);
+        if (stillInWatchlist) {
+          const wItem = watchlistRef.current.find((w) => getTmdbId(w) === tid);
+          const row = buildLibraryRow(user.id, wItem, 'watchlist', 0);
+          if (row) upsertRowsToCloud([row]);
+        } else {
+          deleteFromCloud(user.id, tid);
+        }
+      }
+    }
   };
 
   // Watchlist Toggle Handler
   const handleToggleWatchlist = (film) => {
     if (!film) return;
+    const exists = watchlistRef.current.some(w => isSameFilm(w, film));
+    const newWatchItem = {
+      id: film.id || Date.now(),
+      tmdbId: getTmdbId(film) || undefined,
+      name: film.name || film.title || film.Name,
+      year: film.year || film.Year,
+      director: film.director || film.Director || '',
+      genre: film.genre || film.Genre || 'Cinema',
+      overview: film.overview || film.Overview || '',
+      poster: film.poster || film.Poster || film.posterUrl || null
+    };
     setWatchlist(prev => {
-      const exists = prev.some(w => isSameFilm(w, film));
-      if (exists) {
+      if (prev.some(w => isSameFilm(w, film))) {
         return prev.filter(w => !isSameFilm(w, film));
-      } else {
-        const newWatchItem = {
-          id: film.id || Date.now(),
-          name: film.name || film.title || film.Name,
-          year: film.year || film.Year,
-          director: film.director || film.Director || '',
-          genre: film.genre || film.Genre || 'Cinema',
-          overview: film.overview || film.Overview || '',
-          poster: film.poster || film.Poster || film.posterUrl || null
-        };
-        return [newWatchItem, ...prev];
       }
+      return [newWatchItem, ...prev];
     });
+    if (user?.id) {
+      const tid = getTmdbId(film);
+      if (tid) {
+        if (exists) {
+          if (!diaryRef.current.some((d) => getTmdbId(d) === tid)) {
+            deleteFromCloud(user.id, tid);
+          }
+        } else {
+          const cw = readContinueWatching().find((c) => getTmdbId(c) === tid);
+          const row = buildLibraryRow(user.id, newWatchItem, 'watchlist', cw?.progressSeconds || 0);
+          if (row) upsertRowsToCloud([row]);
+        }
+      }
+    }
   };
 
   const handleDataLoaded = (newDiary, newWatchlist) => {
@@ -268,6 +711,12 @@ export default function App() {
         onSelectMovie={(m) => handleOpenQuickLog(m)}
         totalFilms={diary.length}
         watchlistCount={watchlist.length}
+        user={user}
+        isSyncing={isSyncing}
+        isAuthConfigured={isSupabaseConfigured}
+        onSignInEmail={handleSignInEmail}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOut={handleSignOut}
       />
 
       {/* 2. Main Centered Cinema Content */}
@@ -302,14 +751,29 @@ export default function App() {
             />
           )}
 
-          {(currentTab === 'watchlist' || currentTab === 'semantic') && (
+          {currentTab === 'watchlist' && (
             <WatchlistView
               watchlist={watchlist}
               diary={diary}
+              userId={user?.id}
               onSelectMovie={handleOpenQuickLog}
               onRemoveFromWatchlist={(film) => {
                 setWatchlist(prev => prev.filter(w => !isSameFilm(w, film)));
+                if (user?.id) {
+                  const tid = getTmdbId(film);
+                  if (tid && !diaryRef.current.some((d) => getTmdbId(d) === tid)) {
+                    deleteFromCloud(user.id, tid);
+                  }
+                }
               }}
+            />
+          )}
+
+          {currentTab === 'semantic' && (
+            <SemanticView
+              diary={diary}
+              watchlist={watchlist}
+              onSelectMovie={handleOpenQuickLog}
             />
           )}
 

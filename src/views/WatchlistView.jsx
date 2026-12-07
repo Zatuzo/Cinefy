@@ -1,5 +1,5 @@
 // src/views/WatchlistView.jsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Bookmark, 
   Search, 
@@ -42,6 +42,7 @@ function isSameFilm(f1, f2) {
 export default function WatchlistView({ 
   watchlist = [], 
   diary = [],
+  userId,
   onSelectMovie, 
   onRemoveFromWatchlist,
   onQuickLog 
@@ -53,6 +54,32 @@ export default function WatchlistView({
   const [sortBy, setSortBy] = useState('DATE_ADDED_DESC');
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'table'
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(60);
+
+  useEffect(() => {
+    setVisibleCount(60);
+  }, [searchQuery, selectedGenre, selectedDecade, activeChips, sortBy]);
+
+  const diaryKeys = useMemo(() => {
+    const keys = new Set();
+    for (const d of diary || []) {
+      if (!d) continue;
+      if (d.id !== undefined && d.id !== null) {
+        keys.add(`id:${String(d.id)}`);
+      }
+      const n = (d.name || d.Name || d.title || '').trim().toLowerCase();
+      if (n) {
+        keys.add(`n_any:${n}`);
+        const y = parseInt(d.year || d.Year, 10);
+        if (y) {
+          keys.add(`ny:${n}::${y}`);
+        } else {
+          keys.add(`n_noyear:${n}`);
+        }
+      }
+    }
+    return keys;
+  }, [diary]);
 
   // Extract all unique genres available in watchlist
   const availableGenres = useMemo(() => {
@@ -138,7 +165,16 @@ export default function WatchlistView({
     if (activeChips.includes('unlogged')) {
       list = list.filter(film => {
         const hasRating = parseFloat(film.rating) > 0;
-        const inDiary = (diary || []).some(d => isSameFilm(d, film));
+        let inDiary = film.id !== undefined && film.id !== null && diaryKeys.has(`id:${String(film.id)}`);
+        if (!inDiary) {
+          const n = (film.name || film.Name || film.title || '').trim().toLowerCase();
+          if (n) {
+            const y = parseInt(film.year || film.Year, 10);
+            inDiary = y
+              ? (diaryKeys.has(`ny:${n}::${y}`) || diaryKeys.has(`n_noyear:${n}`))
+              : diaryKeys.has(`n_any:${n}`);
+          }
+        }
         return !hasRating && !inDiary;
       });
     }
@@ -166,7 +202,9 @@ export default function WatchlistView({
     });
 
     return list;
-  }, [watchlist, diary, searchQuery, selectedGenre, selectedDecade, activeChips, sortBy]);
+  }, [watchlist, diaryKeys, searchQuery, selectedGenre, selectedDecade, activeChips, sortBy]);
+
+  const visibleFilms = useMemo(() => filteredFilms.slice(0, visibleCount), [filteredFilms, visibleCount]);
 
   // Metrics
   const metrics = useMemo(() => {
@@ -223,6 +261,7 @@ export default function WatchlistView({
   return (
     <div className="watchlist-view-container" style={{ width: '100%' }}>
       <RotationBoard
+        userId={userId}
         watchlist={watchlist}
         onSelectMovie={onSelectMovie}
       />
@@ -451,7 +490,7 @@ export default function WatchlistView({
           gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
           gap: '20px'
         }}>
-          {filteredFilms.map(film => (
+          {visibleFilms.map(film => (
             <MovieCard
               key={film.id || film.name}
               movie={film}
@@ -475,7 +514,7 @@ export default function WatchlistView({
               </tr>
             </thead>
             <tbody>
-              {filteredFilms.map((film, idx) => {
+              {visibleFilms.map((film, idx) => {
                 const director = film.director && film.director !== 'Unknown Director' && film.director !== 'Auteur'
                   ? film.director.split(',')[0].trim()
                   : null;
@@ -553,6 +592,25 @@ export default function WatchlistView({
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {filteredFilms.length > visibleCount && (
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '24px' }}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setVisibleCount(c => c + 60)}
+            style={{
+              padding: '10px 24px',
+              borderRadius: '10px',
+              fontSize: '13px',
+              fontWeight: '600',
+              cursor: 'pointer'
+            }}
+          >
+            Load More ({filteredFilms.length - visibleCount} remaining)
+          </button>
         </div>
       )}
     </div>

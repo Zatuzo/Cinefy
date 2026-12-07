@@ -1,6 +1,7 @@
 // src/components/QuickLogModal.jsx
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { markActiveSlotCompletedByFilm } from '../services/rotationService';
 import { AnimatePresence, motion } from 'framer-motion';
 import { 
   X, 
@@ -531,6 +532,9 @@ export default function QuickLogModal({
   const [isPlaying, setIsPlaying] = useState(false);
   const [savedSeconds, setSavedSeconds] = useState(0);
   const autoOpenedReviewRef = useRef(false);
+  const lastCwDispatchRef = useRef(0);
+  const hasPendingCwSyncRef = useRef(false);
+  const hasAutoCompletedRotationRef = useRef(false);
 
   // Status State
   const [isSearching, setIsSearching] = useState(false);
@@ -914,6 +918,9 @@ export default function QuickLogModal({
   // Sync Continue Watching state when selectedMovie changes
   useEffect(() => {
     autoOpenedReviewRef.current = false;
+    lastCwDispatchRef.current = 0;
+    hasPendingCwSyncRef.current = false;
+    hasAutoCompletedRotationRef.current = false;
     if (!selectedMovie) {
       setIsPlaying(false);
       setSavedSeconds(0);
@@ -986,7 +993,22 @@ export default function QuickLogModal({
           updatedAt: new Date().toISOString()
         });
         localStorage.setItem('cinefy_continue_watching', JSON.stringify(list.slice(0, 20)));
-        window.dispatchEvent(new Event('cinefy:continue-watching-updated'));
+        const isPauseEvent = payload?.event === 'pause' || payload?.type === 'pause' || dataObj?.event === 'pause' || dataObj?.paused === true;
+        const now = Date.now();
+        if (ratio >= 0.85 && !hasAutoCompletedRotationRef.current) {
+          hasAutoCompletedRotationRef.current = true;
+          markActiveSlotCompletedByFilm(selectedMovie, user?.id || null);
+        }
+        if (isPauseEvent || ratio >= 0.85 || now - lastCwDispatchRef.current >= 15000) {
+          lastCwDispatchRef.current = now;
+          hasPendingCwSyncRef.current = false;
+    hasAutoCompletedRotationRef.current = false;
+          window.dispatchEvent(new CustomEvent('cinefy:continue-watching-updated', {
+            detail: { tmdbId: filmTmdbId }
+          }));
+        } else {
+          hasPendingCwSyncRef.current = true;
+        }
       } catch {
         // ignore storage errors
       }
@@ -999,7 +1021,17 @@ export default function QuickLogModal({
     };
 
     window.addEventListener('message', handlePlayerMessage);
-    return () => window.removeEventListener('message', handlePlayerMessage);
+    return () => {
+      window.removeEventListener('message', handlePlayerMessage);
+      if (hasPendingCwSyncRef.current) {
+        hasPendingCwSyncRef.current = false;
+    hasAutoCompletedRotationRef.current = false;
+        lastCwDispatchRef.current = Date.now();
+        window.dispatchEvent(new CustomEvent('cinefy:continue-watching-updated', {
+          detail: { tmdbId: filmTmdbId }
+        }));
+      }
+    };
   }, [isPlaying, filmTmdbId, filmTitle, filmPoster, filmYear, selectedMovie, movieLogs.length]);
 
   return createPortal(
@@ -2107,7 +2139,36 @@ export default function QuickLogModal({
 
                           {/* Review & Notes */}
                           <div className="form-group" style={{ margin: 0 }}>
-                            <label className="form-label" style={{ marginBottom: '4px', fontSize: '11px', color: 'var(--text-muted)' }}>Review (Optional)</label>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                              <label className="form-label" style={{ margin: 0, fontSize: '11px', color: 'var(--text-muted)' }}>Review (Optional)</label>
+                              {savedSeconds > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const mins = Math.floor(savedSeconds / 60);
+                                    const secs = savedSeconds % 60;
+                                    const stamp = `[${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}] `;
+                                    setReview((prev) =>
+                                      prev && !prev.endsWith('\n') && !prev.endsWith(' ')
+                                        ? `${prev} ${stamp}`
+                                        : `${prev || ''}${stamp}`
+                                    );
+                                  }}
+                                  style={{
+                                    background: 'rgba(255, 255, 255, 0.08)',
+                                    border: '1px solid rgba(255, 255, 255, 0.14)',
+                                    borderRadius: '6px',
+                                    color: 'var(--text-secondary)',
+                                    fontSize: '10.5px',
+                                    fontWeight: '600',
+                                    padding: '2px 7px',
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  Insert Timestamp
+                                </button>
+                              )}
+                            </div>
                             <textarea
                               className="form-textarea"
                               rows="3"

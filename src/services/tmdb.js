@@ -26,20 +26,52 @@ const GENRE_ID_MAP = {
   'Western': 37
 };
 
-function getCache() {
+let cacheMap = null;
+let cacheWriteTimer = null;
+
+function initCacheMap() {
+  if (cacheMap) return cacheMap;
+  cacheMap = new Map();
   try {
-    return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
+    const raw = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
+    if (raw && typeof raw === 'object') {
+      for (const [k, v] of Object.entries(raw)) {
+        cacheMap.set(k, v);
+      }
+    }
   } catch {
-    return {};
+    // ignore
   }
+  return cacheMap;
 }
 
-function setCache(cache) {
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
-  } catch {
-    // quota exceeded or private mode
+const cacheProxy = new Proxy(
+  {},
+  {
+    get(_, prop) {
+      return initCacheMap().get(prop);
+    },
+    set(_, prop, value) {
+      initCacheMap().set(prop, value);
+      return true;
+    }
   }
+);
+
+function getCache() {
+  return cacheProxy;
+}
+
+function setCache() {
+  if (cacheWriteTimer) clearTimeout(cacheWriteTimer);
+  cacheWriteTimer = setTimeout(() => {
+    cacheWriteTimer = null;
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(initCacheMap())));
+    } catch {
+      // quota exceeded or private mode
+    }
+  }, 1000);
 }
 
 export function sanitizeTitle(title) {

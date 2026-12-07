@@ -1,9 +1,10 @@
 // src/views/MixesView.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { buildCinemaMixes, populateMixDiscoveries } from '../services/mixEngine';
+import { classifyMovieVibe } from '../services/vibeClassifier';
 import MovieCard from '../components/MovieCard';
 import PosterImage from '../components/PosterImage';
-import { Disc3, Sparkles, Dices, Hash, Check } from 'lucide-react';
+import { Disc3, Sparkles, Dices, Hash, Check, Film, Clock } from 'lucide-react';
 
 const MIX_GRADIENTS = [
   'linear-gradient(90deg, #FB3640, #ff5e66)',
@@ -14,9 +15,128 @@ const MIX_GRADIENTS = [
   'linear-gradient(90deg, #f97316, #ea580c)'
 ];
 
+const getFilmKey = (film, idx = 0) =>
+  String(film?.tmdbId ?? film?.tmdb_id ?? film?.id ?? `${film?.title || film?.name || film?.Name || 'film'}-${idx}`);
+
+const getFilmTitle = (film) => film?.title || film?.name || film?.Name || 'Untitled';
+
+const getFilmGenres = (film) => {
+  if (Array.isArray(film?.genres) && film.genres.length > 0) {
+    return film.genres.map((g) => String(g).trim().toLowerCase()).filter(Boolean);
+  }
+  return String(film?.genre || film?.Genre || '')
+    .split(',')
+    .map((g) => g.trim().toLowerCase())
+    .filter((g) => g && g !== 'cinema');
+};
+
+const getFilmDirector = (film) => {
+  const raw = String(film?.director || film?.Director || '').split(',')[0].trim();
+  if (!raw || raw.toLowerCase() === 'unknown' || raw.toLowerCase() === 'unknown director') return '';
+  return raw;
+};
+
+const getFilmDecade = (film) => {
+  const y = parseInt(film?.year || film?.Year, 10);
+  return Number.isFinite(y) && y >= 1880 ? Math.floor(y / 10) * 10 : null;
+};
+
+const rankCoFeatures = (opening, candidates) => {
+  if (!opening || !candidates.length) return [];
+  const openVibe = classifyMovieVibe(opening);
+  const openDir = getFilmDirector(opening).toLowerCase();
+  const openDecade = getFilmDecade(opening);
+  const openGenres = new Set(getFilmGenres(opening));
+  const openRuntime = Number(opening?.runtime || opening?.Runtime || 105);
+
+  return candidates
+    .map((cand) => {
+      let score = 0;
+      const reasons = [];
+      const candVibe = classifyMovieVibe(cand);
+      const candDir = getFilmDirector(cand).toLowerCase();
+      const candDecade = getFilmDecade(cand);
+      const candGenres = getFilmGenres(cand);
+      const candRuntime = Number(cand?.runtime || cand?.Runtime || 105);
+      const combinedRuntime = openRuntime + candRuntime;
+
+      if (candVibe !== openVibe) {
+        score += 4;
+        reasons.push(`${openVibe} × ${candVibe}`);
+      }
+      if (openDir && candDir && openDir === candDir) {
+        score += 5;
+        reasons.push('Same Director');
+      }
+      if (openDecade && candDecade && openDecade === candDecade) {
+        score += 2.5;
+        reasons.push(`${candDecade}s`);
+      }
+      const sharedGenre = candGenres.find((g) => openGenres.has(g));
+      if (sharedGenre) {
+        score += 2;
+        reasons.push(sharedGenre);
+      }
+      if (combinedRuntime >= 170 && combinedRuntime <= 240) {
+        score += 3;
+      } else if (combinedRuntime <= 270) {
+        score += 1.5;
+      }
+      reasons.push(`${combinedRuntime}m total`);
+
+      return {
+        film: cand,
+        score,
+        rationale: reasons.slice(0, 3).join(' • ')
+      };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3);
+};
+
 export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: initialActiveMix = null }) {
   const [mixes, setMixes] = useState(() => buildCinemaMixes(diary, watchlist, 6));
   const [selectedMixId, setSelectedMixId] = useState(initialActiveMix?.id || null);
+
+  const unwatchedWatchlist = useMemo(
+    () => (watchlist || []).filter((item) => !item?.watched),
+    [watchlist]
+  );
+  const [openingKey, setOpeningKey] = useState(() =>
+    unwatchedWatchlist[0] ? getFilmKey(unwatchedWatchlist[0], 0) : ''
+  );
+
+  useEffect(() => {
+    if (!unwatchedWatchlist.length) {
+      setOpeningKey('');
+      return;
+    }
+    const exists = unwatchedWatchlist.some((f, idx) => getFilmKey(f, idx) === openingKey);
+    if (!exists) {
+      setOpeningKey(getFilmKey(unwatchedWatchlist[0], 0));
+    }
+  }, [unwatchedWatchlist, openingKey]);
+
+  const openingFeature = useMemo(
+    () => unwatchedWatchlist.find((f, idx) => getFilmKey(f, idx) === openingKey) || unwatchedWatchlist[0] || null,
+    [unwatchedWatchlist, openingKey]
+  );
+
+  const coFeatures = useMemo(() => {
+    if (!openingFeature) return [];
+    const remaining = unwatchedWatchlist.filter((f, idx) => getFilmKey(f, idx) !== getFilmKey(openingFeature, 0));
+    return rankCoFeatures(openingFeature, remaining);
+  }, [openingFeature, unwatchedWatchlist]);
+
+  const handleRandomizeOpening = () => {
+    if (unwatchedWatchlist.length <= 1) return;
+    const pool = unwatchedWatchlist.filter((f, idx) => getFilmKey(f, idx) !== openingKey);
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    if (pick) {
+      const idx = unwatchedWatchlist.indexOf(pick);
+      setOpeningKey(getFilmKey(pick, idx));
+    }
+  };
 
   useEffect(() => {
     const baseMixes = buildCinemaMixes(diary, watchlist, 6);
@@ -41,14 +161,131 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
     }));
   };
 
+  const doubleFeatureSection = unwatchedWatchlist.length >= 2 && openingFeature ? (
+    <section className="double-feature-card">
+      <div className="double-feature-header">
+        <div>
+          <div className="double-feature-eyebrow">
+            <Film size={13} />
+            <span>Double-Feature Builder</span>
+          </div>
+          <h2 className="double-feature-title">Tonight&apos;s Double Feature</h2>
+          <p className="double-feature-subtitle">
+            Pick an opening feature from your queue to rank 3 complementary co-features.
+          </p>
+        </div>
+
+        <div className="double-feature-controls">
+          <select
+            className="double-feature-select"
+            value={openingKey}
+            onChange={(e) => setOpeningKey(e.target.value)}
+            aria-label="Select Opening Feature"
+          >
+            {unwatchedWatchlist.map((film, idx) => {
+              const key = getFilmKey(film, idx);
+              const yr = film?.year || film?.Year;
+              return (
+                <option key={key} value={key}>
+                  {getFilmTitle(film)}{yr ? ` (${yr})` : ''}
+                </option>
+              );
+            })}
+          </select>
+
+          <button
+            type="button"
+            className="btn-secondary double-feature-random-btn"
+            onClick={handleRandomizeOpening}
+          >
+            <Dices size={15} />
+            <span>Randomize</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="double-feature-grid">
+        <div
+          className="double-feature-slot is-opening"
+          onClick={() => onSelectMovie && onSelectMovie(openingFeature)}
+          role={onSelectMovie ? 'button' : undefined}
+          tabIndex={onSelectMovie ? 0 : undefined}
+        >
+          <span className="double-feature-slot-label">Opening Feature</span>
+          <div className="double-feature-slot-body">
+            <div className="double-feature-poster">
+              <PosterImage
+                src={openingFeature.poster || openingFeature.Poster || openingFeature.posterUrl}
+                name={getFilmTitle(openingFeature)}
+                year={openingFeature.year || openingFeature.Year}
+              />
+            </div>
+            <div className="double-feature-info">
+              <h3 className="double-feature-film-title">{getFilmTitle(openingFeature)}</h3>
+              <div className="double-feature-meta">
+                <span>{openingFeature.year || openingFeature.Year || '—'}</span>
+                {(openingFeature.runtime || openingFeature.Runtime) && (
+                  <span className="double-feature-runtime">
+                    <Clock size={11} />
+                    {openingFeature.runtime || openingFeature.Runtime}m
+                  </span>
+                )}
+              </div>
+              <span className="double-feature-pill is-opening-pill">
+                Vibe: {classifyMovieVibe(openingFeature)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {coFeatures.map(({ film, rationale }, idx) => (
+          <div
+            key={getFilmKey(film, idx)}
+            className="double-feature-slot"
+            onClick={() => onSelectMovie && onSelectMovie(film)}
+            role={onSelectMovie ? 'button' : undefined}
+            tabIndex={onSelectMovie ? 0 : undefined}
+          >
+            <span className="double-feature-slot-label">Co-Feature #{idx + 1}</span>
+            <div className="double-feature-slot-body">
+              <div className="double-feature-poster">
+                <PosterImage
+                  src={film.poster || film.Poster || film.posterUrl}
+                  name={getFilmTitle(film)}
+                  year={film.year || film.Year}
+                />
+              </div>
+              <div className="double-feature-info">
+                <h3 className="double-feature-film-title">{getFilmTitle(film)}</h3>
+                <div className="double-feature-meta">
+                  <span>{film.year || film.Year || '—'}</span>
+                  {(film.runtime || film.Runtime) && (
+                    <span className="double-feature-runtime">
+                      <Clock size={11} />
+                      {film.runtime || film.Runtime}m
+                    </span>
+                  )}
+                </div>
+                <span className="double-feature-pill">{rationale}</span>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  ) : null;
+
   if (mixes.length === 0) {
     return (
-      <div className="empty-state-card" style={{ padding: '56px 20px' }}>
-        <Disc3 size={36} color="var(--text-muted)" style={{ marginBottom: '10px' }} />
-        <h3 style={{ fontSize: '18px', color: 'var(--text-primary)' }}>Log more films to unlock Cinema Mixes</h3>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '14px', marginTop: '4px' }}>
-          Mixes are automatically curated based on the top genres in your diary.
-        </p>
+      <div>
+        {doubleFeatureSection}
+        <div className="empty-state-card" style={{ padding: '56px 20px' }}>
+          <Disc3 size={36} color="var(--text-muted)" style={{ marginBottom: '10px' }} />
+          <h3 style={{ fontSize: '18px', color: 'var(--text-primary)' }}>Log more films to unlock Cinema Mixes</h3>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '14px', marginTop: '4px' }}>
+            Mixes are automatically curated based on the top genres in your diary.
+          </p>
+        </div>
       </div>
     );
   }
@@ -57,6 +294,8 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
 
   return (
     <div>
+      {doubleFeatureSection}
+
       {/* 1. Page Title */}
       <div style={{ marginBottom: '28px' }}>
         <h1 style={{ fontSize: '28px', fontWeight: '900', letterSpacing: '-0.02em' }}>Cinema Mixes</h1>

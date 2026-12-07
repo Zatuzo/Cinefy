@@ -1,5 +1,5 @@
 // src/services/rotationService.js
-import { supabase } from '../supabase';
+import { supabase } from './supabaseClient';
 import {
   fetchMovieMetadataByName,
   fetchMovieDetailsById,
@@ -210,6 +210,98 @@ async function cacheMovieVibesInDb(resolvedMovies) {
   }
 }
 
+function pickWeightedRandom(list, tasteProfile = null) {
+  if (!list || list.length === 0) return null;
+  if (!tasteProfile) return pickRandom(list);
+  const weights = list.map((item) => scoreCandidateTaste(item, tasteProfile));
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  if (total <= 0) return pickRandom(list);
+  let r = Math.random() * total;
+  for (let i = 0; i < list.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return list[i];
+  }
+  return list[list.length - 1];
+}
+
+function getItemGenres(item) {
+  if (Array.isArray(item?.genres) && item.genres.length > 0) {
+    return item.genres.map((g) => String(g).trim().toLowerCase()).filter(Boolean);
+  }
+  const raw = item?.genre || item?.Genre || '';
+  return String(raw)
+    .split(',')
+    .map((g) => g.trim().toLowerCase())
+    .filter((g) => g && g !== 'cinema');
+}
+
+function getItemDirectors(item) {
+  const raw = item?.director || item?.Director || '';
+  return String(raw)
+    .split(',')
+    .map((d) => d.trim().toLowerCase())
+    .filter((d) => d && d !== 'unknown' && d !== 'unknown director');
+}
+
+function getItemDecade(item) {
+  const year = parseInt(item?.year || item?.Year, 10);
+  if (!Number.isFinite(year) || year < 1880) return null;
+  return Math.floor(year / 10) * 10;
+}
+
+function buildTasteProfile(diary = []) {
+  const directors = new Map();
+  const genres = new Map();
+  const decades = new Map();
+
+  for (const entry of diary || []) {
+    const rating = Number(entry?.rating ?? entry?.Rating ?? 0);
+    if (rating < 4.0) continue;
+
+    for (const d of getItemDirectors(entry)) {
+      directors.set(d, (directors.get(d) || 0) + 1);
+    }
+    for (const g of getItemGenres(entry)) {
+      genres.set(g, (genres.get(g) || 0) + 1);
+    }
+    const dec = getItemDecade(entry);
+    if (dec) {
+      decades.set(dec, (decades.get(dec) || 0) + 1);
+    }
+  }
+
+  return { directors, genres, decades };
+}
+
+function scoreCandidateTaste(item, profile) {
+  if (!profile) return 1;
+  let score = 1;
+
+  for (const d of getItemDirectors(item)) {
+    const count = profile.directors.get(d) || 0;
+    if (count > 0) score += Math.min(6, count * 3);
+  }
+  for (const g of getItemGenres(item)) {
+    const count = profile.genres.get(g) || 0;
+    if (count > 0) score += Math.min(4, count * 1.5);
+  }
+  const dec = getItemDecade(item);
+  if (dec && profile.decades.has(dec)) {
+    score += Math.min(3, profile.decades.get(dec) * 1.2);
+  }
+
+  return score;
+}
+
+function matchesRuntimeFilter(item, runtimeFilter = 'all') {
+  if (!runtimeFilter || runtimeFilter === 'all') return true;
+  const runtime = Number(item?.runtime ?? item?.Runtime ?? 0);
+  if (!Number.isFinite(runtime) || runtime <= 0) return false;
+  if (runtimeFilter === 'short') return runtime < 105;
+  if (runtimeFilter === 'epic') return runtime >= 135;
+  return true;
+}
+
 function pickRandom(list) {
   if (!list || list.length === 0) return null;
   const idx = Math.floor(Math.random() * list.length);
@@ -335,9 +427,13 @@ export async function getActiveCycle(userId, watchlistItems = []) {
 /**
  * Generate a new 3-movie vibe-balanced rotation cycle and persist it.
  */
-export async function generateRotation(userId, watchlistItems = []) {
+export async function generateRotation(userId, watchlistItems = [], options = {}) {
+  const { diary = [], runtimeFilter = 'all' } = options || {};
   const uid = await resolveUserId(userId);
-  const unwatched = (watchlistItems || []).filter((item) => !item?.watched);
+  const tasteProfile = buildTasteProfile(diary);
+  const unwatched = (watchlistItems || []).filter(
+    (item) => !item?.watched && matchesRuntimeFilter(item, runtimeFilter)
+  );
   const samplePool = sampleRandom(unwatched, 25);
 
   const buckets = {
@@ -365,7 +461,7 @@ export async function generateRotation(userId, watchlistItems = []) {
       return (!key || !pickedKeys.has(key)) && (!id || !pickedIds.has(id));
     });
 
-    const candidate = pickRandom(available);
+    const candidate = pickWeightedRandom(available, tasteProfile);
     let selected = candidate ? await resolveMovieRecord(candidate) : null;
 
     if (!selected || (selected.tmdbId && pickedIds.has(selected.tmdbId))) {
@@ -435,9 +531,11 @@ export async function generateRotation(userId, watchlistItems = []) {
 /**
  * Reroll a single slot in an existing rotation cycle.
  */
-export async function rerollSlot(cycleId, slotNumber, watchlistItems = []) {
+export async function rerollSlot(cycleId, slotNumber, watchlistItems = [], options = {}) {
+  const { diary = [], runtimeFilter = 'all' } = options || {};
   const targetVibe = SLOT_VIBES[slotNumber];
   if (!targetVibe || !cycleId) return null;
+  const tasteProfile = buildTasteProfile(diary);
 
   let currentCycle = null;
   const isLocal = String(cycleId).startsWith('local-');
@@ -465,7 +563,9 @@ export async function rerollSlot(cycleId, slotNumber, watchlistItems = []) {
     [currentCycle.slot_1_tmdb_id, currentCycle.slot_2_tmdb_id, currentCycle.slot_3_tmdb_id].filter(Boolean)
   );
 
-  const unwatched = (watchlistItems || []).filter((item) => !item?.watched);
+  const unwatched = (watchlistItems || []).filter(
+    (item) => !item?.watched && matchesRuntimeFilter(item, runtimeFilter)
+  );
   const samplePool = sampleRandom(unwatched, 25);
 
   const candidates = samplePool.filter((item) => {
@@ -474,7 +574,7 @@ export async function rerollSlot(cycleId, slotNumber, watchlistItems = []) {
     return getCachedVibe(item) === targetVibe;
   });
 
-  const pickedCandidate = pickRandom(candidates);
+  const pickedCandidate = pickWeightedRandom(candidates, tasteProfile);
   let replacement = pickedCandidate ? await resolveMovieRecord(pickedCandidate) : null;
 
   if (!replacement || (replacement.tmdbId && excludeIds.has(replacement.tmdbId))) {
@@ -591,4 +691,30 @@ export async function toggleSlotComplete(cycleId, slotNumber, watchlistItems = [
   const updatedLocal = { ...currentCycle, ...patch };
   writeLocalCycle(updatedLocal);
   return hydrateCycle(updatedLocal, watchlistItems);
+}
+
+
+/**
+ * Mark any matching active rotation_cycles slot as completed when a film is logged or >=85% watched.
+ */
+export async function markActiveSlotCompletedByFilm(film, userId = null, watchlistItems = []) {
+  if (!film) return null;
+  const cycle = userId ? await getActiveCycle(userId, watchlistItems) : readLocalCycle();
+  if (!cycle || cycle.status === 'completed') return null;
+
+  const filmTid = Number(film.tmdb_id || film.tmdbId || film.id) || null;
+  const filmTitle = (film.name || film.title || film.Name || '').trim().toLowerCase();
+
+  for (const slotNum of [1, 2, 3]) {
+    if (cycle.completed_slots?.[String(slotNum)]) continue;
+    const slotFilm = cycle[`slot_${slotNum}`];
+    if (!slotFilm) continue;
+    const slotTid = Number(slotFilm.tmdb_id || slotFilm.tmdbId || slotFilm.id) || null;
+    const slotTitle = (slotFilm.name || slotFilm.title || slotFilm.Name || '').trim().toLowerCase();
+    const matches = (filmTid && slotTid && filmTid === slotTid) || (filmTitle && slotTitle && filmTitle === slotTitle);
+    if (matches) {
+      return toggleSlotComplete(cycle.id, slotNum, watchlistItems);
+    }
+  }
+  return null;
 }

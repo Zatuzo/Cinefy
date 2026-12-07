@@ -13,7 +13,10 @@ import {
   Film,
   Settings,
   Bookmark,
-  X
+  X,
+  LogIn,
+  LogOut,
+  Cloud
 } from 'lucide-react';
 import { searchTMDbMovies } from '../services/tmdb';
 import PosterImage from './PosterImage';
@@ -28,13 +31,23 @@ export default function CinefyNavbar({
   libraryMode = 'demo',
   onSelectMovie,
   totalFilms = 0,
-  watchlistCount = 0
+  watchlistCount = 0,
+  user = null,
+  isSyncing = false,
+  isAuthConfigured = false,
+  onSignInEmail,
+  onSignInGoogle,
+  onSignOut
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [showAuthForm, setShowAuthForm] = useState(false);
+  const [authEmail, setAuthEmail] = useState('');
+  const [authStatus, setAuthStatus] = useState('');
+  const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
 
   const searchInputRef = useRef(null);
   const searchModalRef = useRef(null);
@@ -203,17 +216,141 @@ export default function CinefyNavbar({
               aria-label="User Profile"
             >
               <div className="cf-avatar">
-                <span>Z</span>
+                <span>{user?.email ? user.email[0].toUpperCase() : 'Z'}</span>
               </div>
             </button>
 
             {isProfileOpen && (
               <div className="cf-profile-menu">
                 <div className="cf-profile-header">
-                  <div style={{ fontWeight: '800', fontSize: '14px', color: '#fff' }}>Zatuzo</div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>CineMetrics Curator</div>
+                  <div style={{ fontWeight: '800', fontSize: '14px', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {user?.user_metadata?.full_name || user?.email || 'Zatuzo'}
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    {user ? (
+                      <>
+                        <Cloud size={11} style={{ color: '#4ade80' }} />
+                        <span>{isSyncing ? 'Syncing library...' : 'Cloud Sync Active'}</span>
+                      </>
+                    ) : (
+                      <span>CineMetrics Curator</span>
+                    )}
+                  </div>
                 </div>
                 <div className="cf-menu-divider" />
+                {!user ? (
+                  <>
+                    <button
+                      type="button"
+                      className="cf-menu-btn"
+                      onClick={() => {
+                        setShowAuthForm((prev) => !prev);
+                        setAuthStatus('');
+                      }}
+                    >
+                      <LogIn size={14} style={{ color: '#4ade80' }} />
+                      <span>Sign in to Sync</span>
+                    </button>
+                    {showAuthForm && (
+                      <div style={{ padding: '6px 8px 8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {!isAuthConfigured ? (
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                            Set VITE_SUPABASE_URL &amp; VITE_SUPABASE_ANON_KEY to enable cloud sync.
+                          </div>
+                        ) : (
+                          <>
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                if (!authEmail.trim() || !onSignInEmail) return;
+                                setIsAuthSubmitting(true);
+                                setAuthStatus('');
+                                const res = await onSignInEmail(authEmail.trim());
+                                setIsAuthSubmitting(false);
+                                if (res?.error) {
+                                  setAuthStatus(res.error.message || 'Sign-in failed');
+                                } else {
+                                  setAuthStatus('Magic link sent! Check your email.');
+                                }
+                              }}
+                              style={{ display: 'flex', gap: '4px' }}
+                            >
+                              <input
+                                type="email"
+                                required
+                                value={authEmail}
+                                onChange={(e) => setAuthEmail(e.target.value)}
+                                placeholder="you@example.com"
+                                style={{
+                                  flex: 1,
+                                  minWidth: 0,
+                                  padding: '5px 8px',
+                                  borderRadius: '4px',
+                                  border: '1px solid rgba(255,255,255,0.14)',
+                                  background: 'rgba(255,255,255,0.06)',
+                                  color: '#fff',
+                                  fontSize: '12px'
+                                }}
+                              />
+                              <button
+                                type="submit"
+                                disabled={isAuthSubmitting}
+                                style={{
+                                  padding: '5px 8px',
+                                  borderRadius: '4px',
+                                  border: 'none',
+                                  background: 'var(--accent-ruby)',
+                                  color: '#fff',
+                                  fontSize: '11px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                {isAuthSubmitting ? '...' : 'Link'}
+                              </button>
+                            </form>
+                            <button
+                              type="button"
+                              className="cf-menu-btn"
+                              disabled={isAuthSubmitting}
+                              onClick={async () => {
+                                if (!onSignInGoogle) return;
+                                setIsAuthSubmitting(true);
+                                const res = await onSignInGoogle();
+                                setIsAuthSubmitting(false);
+                                if (res?.error) setAuthStatus(res.error.message || 'OAuth failed');
+                              }}
+                              style={{ justifyContent: 'center', background: 'rgba(255,255,255,0.06)' }}
+                            >
+                              <span>Continue with Google</span>
+                            </button>
+                            {authStatus && (
+                              <div style={{ fontSize: '11px', color: authStatus.includes('sent') ? '#4ade80' : '#f87171', lineHeight: 1.3 }}>
+                                {authStatus}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                    <div className="cf-menu-divider" />
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="cf-menu-btn"
+                      onClick={async () => {
+                        if (onSignOut) await onSignOut();
+                        setIsProfileOpen(false);
+                      }}
+                    >
+                      <LogOut size={14} style={{ color: '#f87171' }} />
+                      <span>Sign out</span>
+                    </button>
+                    <div className="cf-menu-divider" />
+                  </>
+                )}
                 <div className="cf-profile-stat">
                   <span>Logged Films</span>
                   <span className="cf-stat-badge">{totalFilms}</span>

@@ -73,10 +73,12 @@ export async function populateMixDiscoveries(mixes = [], diary = []) {
 
       try {
         const discoveries = await fetchDiscoverByGenre(mix.genre);
-        const unwatchedDiscoveries = discoveries.filter(d => {
-          const title = (d.name || d.title || d.Name || '').toLowerCase().trim();
-          return !watchedTitles.has(title) && !existingTitles.has(title);
-        });
+        const unwatchedDiscoveries = discoveries
+          .filter(d => {
+            const title = (d.name || d.title || d.Name || '').toLowerCase().trim();
+            return !watchedTitles.has(title) && !existingTitles.has(title);
+          })
+          .map(d => ({ ...d, source: 'tmdb_discovery' }));
 
         const combined = [...existing, ...unwatchedDiscoveries].slice(0, 16);
         return {
