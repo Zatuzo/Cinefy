@@ -132,7 +132,7 @@ function RailExpandCard({ movie, onSelect, progressPct = null }) {
           // ignore metadata fetch errors
         }
       }
-    }, 250);
+    }, 450);
   };
 
   const handleMouseLeave = () => {
@@ -160,7 +160,13 @@ function RailExpandCard({ movie, onSelect, progressPct = null }) {
       className={`rail-expand-card${isExpanded ? ' is-expanded' : ''}`}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      onClick={() => onSelect && onSelect(buildPayload(progressPct !== null))}
+      onClick={() => {
+        if (hoverTimerRef.current) {
+          clearTimeout(hoverTimerRef.current);
+          hoverTimerRef.current = null;
+        }
+        onSelect && onSelect(buildPayload(progressPct !== null));
+      }}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
