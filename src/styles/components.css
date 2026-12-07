@@ -1051,8 +1051,9 @@
 }
 
 .person-mini-drawer {
-  margin-top: 14px;
-  padding: 14px 16px;
+  grid-column: 1 / -1;
+  margin-top: 0;
+  padding: 16px 18px;
   border-radius: 12px;
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1178,15 +1179,70 @@
   border-color: rgba(251, 54, 64, 0.65);
 }
 
+.person-mini-drawer-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.person-mini-drawer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #f1f5f9;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.person-mini-drawer-pill:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.person-mini-drawer-pill-title {
+  max-width: 180px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.person-mini-drawer-pill-year {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.person-mini-drawer-pill-status {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.person-mini-drawer-pill.is-diary .person-mini-drawer-pill-status {
+  background: rgba(251, 54, 64, 0.18);
+  color: #fda4af;
+}
+
+.person-mini-drawer-pill.is-watchlist .person-mini-drawer-pill-status {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+
 .person-filmography-section {
-  margin-top: 14px;
+  margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .person-filmography-strip {
   display: flex;
-  gap: 10px;
+  gap: 14px;
   overflow-x: auto;
   padding-bottom: 6px;
   scrollbar-width: thin;
@@ -1194,11 +1250,11 @@
 }
 
 .person-filmography-card {
-  width: 92px;
+  width: 120px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   background: transparent;
   border: none;
   padding: 0;
@@ -1212,7 +1268,8 @@
 }
 
 .person-filmography-poster {
-  width: 92px;
+  position: relative;
+  width: 120px;
   aspect-ratio: 2 / 3;
   border-radius: 6px;
   overflow: hidden;
@@ -1221,8 +1278,33 @@
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
 }
 
+.person-filmography-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+.person-filmography-badge.is-diary {
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(251, 54, 64, 0.55);
+  color: #fda4af;
+}
+
+.person-filmography-badge.is-watchlist {
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #7dd3fc;
+}
+
 .person-filmography-title {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: #f1f5f9;
   line-height: 1.25;
@@ -1233,8 +1315,17 @@
 }
 
 .person-filmography-sub {
-  font-size: 10.5px;
+  font-size: 11px;
   color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+
+.person-filmography-role {
+  font-size: 10.5px;
+  color: #64748b;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

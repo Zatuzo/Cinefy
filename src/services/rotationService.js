@@ -4,7 +4,8 @@ import {
   fetchMovieMetadataByName,
   fetchMovieDetailsById,
   fetchSimilarMovies,
-  fetchMoviesByGenreName
+  fetchMoviesByGenreName,
+  fetchDiscoverByGenreIds
 } from './tmdb';
 import { classifyMovieVibe } from './vibeClassifier';
 
@@ -86,6 +87,12 @@ const VIBE_FALLBACK_GENRES = {
   kinetic: ['Action', 'Thriller'],
   uncanny: ['Horror', 'Science Fiction'],
   warm: ['Drama', 'Comedy']
+};
+
+const VIBE_DISCOVER_GENRE_IDS = {
+  kinetic: '28,53,9648',
+  uncanny: '27,878,80',
+  warm: '18,35,10749'
 };
 
 async function resolveUserId(userId) {
@@ -207,6 +214,21 @@ function pickRandom(list) {
   if (!list || list.length === 0) return null;
   const idx = Math.floor(Math.random() * list.length);
   return list[idx];
+}
+
+async function fetchEmptyWatchlistVibeFallback(targetVibe, excludeIds) {
+  const genreIds = VIBE_DISCOVER_GENRE_IDS[targetVibe];
+  if (!genreIds) return null;
+
+  const page = Math.floor(Math.random() * 3) + 1;
+  const results = await fetchDiscoverByGenreIds(genreIds, 500, page);
+  const available = results.filter((m) => {
+    const id = normalizeTmdbId(m);
+    return id && !excludeIds.has(id);
+  });
+
+  const picked = pickRandom(available);
+  return picked ? resolveMovieRecord(picked) : null;
 }
 
 async function findFallbackMovieForVibe(targetVibe, excludeIds, seedTmdbId) {
@@ -347,8 +369,13 @@ export async function generateRotation(userId, watchlistItems = []) {
     let selected = candidate ? await resolveMovieRecord(candidate) : null;
 
     if (!selected || (selected.tmdbId && pickedIds.has(selected.tmdbId))) {
-      const seedId = Array.from(pickedIds)[0] || null;
-      selected = await findFallbackMovieForVibe(targetVibe, pickedIds, seedId);
+      if (buckets[targetVibe].length === 0) {
+        selected = await fetchEmptyWatchlistVibeFallback(targetVibe, pickedIds);
+      }
+      if (!selected || (selected.tmdbId && pickedIds.has(selected.tmdbId))) {
+        const seedId = Array.from(pickedIds)[0] || null;
+        selected = await findFallbackMovieForVibe(targetVibe, pickedIds, seedId);
+      }
     }
 
     if (candidate) {
@@ -451,8 +478,13 @@ export async function rerollSlot(cycleId, slotNumber, watchlistItems = []) {
   let replacement = pickedCandidate ? await resolveMovieRecord(pickedCandidate) : null;
 
   if (!replacement || (replacement.tmdbId && excludeIds.has(replacement.tmdbId))) {
-    const seedId = Array.from(excludeIds)[0] || null;
-    replacement = await findFallbackMovieForVibe(targetVibe, excludeIds, seedId);
+    if (candidates.length === 0) {
+      replacement = await fetchEmptyWatchlistVibeFallback(targetVibe, excludeIds);
+    }
+    if (!replacement || (replacement.tmdbId && excludeIds.has(replacement.tmdbId))) {
+      const seedId = Array.from(excludeIds)[0] || null;
+      replacement = await findFallbackMovieForVibe(targetVibe, excludeIds, seedId);
+    }
   }
 
   if (replacement?.tmdbId) {

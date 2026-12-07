@@ -818,6 +818,16 @@ export default function QuickLogModal({
   const filmCast = enrichedData?.cast || [];
   const filmTmdbId = enrichedData?.tmdbId || selectedMovie?.tmdbId || (typeof selectedMovie?.id === 'number' ? selectedMovie.id : null);
 
+  // Sync open film's TMDb ID to ?movie=<tmdbId>
+  useEffect(() => {
+    if (!isOpen || !filmTmdbId) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('movie') !== String(filmTmdbId)) {
+      url.searchParams.set('movie', String(filmTmdbId));
+      window.history.pushState({ movie: filmTmdbId }, '', url.toString());
+    }
+  }, [isOpen, filmTmdbId]);
+
   // Update browser tab title when modal is open
   useEffect(() => {
     if (!isOpen) return;
@@ -1637,149 +1647,7 @@ export default function QuickLogModal({
                             </div>
                           )}
 
-                          {/* Inline Cast & Director Mini-Drawer */}
-                          {contentTab === 'cast' && selectedPerson && (
-                            <div className="person-mini-drawer">
-                              <div className="person-mini-drawer-header">
-                                <div className="person-mini-drawer-title">
-                                  <span>{selectedPerson.name}</span>
-                                  <span className="person-mini-drawer-role">{selectedPerson.role}</span>
-                                </div>
-                                <button
-                                  type="button"
-                                  className="person-mini-drawer-close"
-                                  onClick={() => setSelectedPerson(null)}
-                                  aria-label="Close person drawer"
-                                  title="Close"
-                                >
-                                  ×
-                                </button>
-                              </div>
-
-                              {isLoadingPersonCredits && personLibraryMatches.inDiary.length === 0 && personLibraryMatches.onWatchlist.length === 0 && personCreditFilms.length === 0 ? (
-                                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                                  Loading filmography...
-                                </div>
-                              ) : (
-                                <>
-                                  {personLibraryMatches.inDiary.length === 0 && personLibraryMatches.onWatchlist.length === 0 ? (
-                                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: personCreditFilms.length > 0 ? '14px' : 0 }}>
-                                      No matching films in your Diary or Watchlist yet.
-                                    </div>
-                                  ) : (
-                                    <div className="person-mini-drawer-groups">
-                                      {personLibraryMatches.inDiary.length > 0 && (
-                                        <div>
-                                          <div className="person-mini-drawer-group-label">
-                                            In Your Diary ({personLibraryMatches.inDiary.length})
-                                          </div>
-                                          <div className="person-mini-drawer-list">
-                                            {personLibraryMatches.inDiary.map((film, idx) => {
-                                              const fTitle = film.title || film.name || film.Name;
-                                              const fYear = film.year || film.Year;
-                                              return (
-                                                <div key={film.id || `${fTitle}-${idx}`} className="person-mini-drawer-item">
-                                                  <div className="person-mini-drawer-film-meta">
-                                                    <span className="person-mini-drawer-film-title">{fTitle}</span>
-                                                    <span className="person-mini-drawer-film-sub">
-                                                      {fYear || 'N/A'}{film.rating ? ` • ★ ${film.rating}` : ''}
-                                                    </span>
-                                                  </div>
-                                                  <button
-                                                    type="button"
-                                                    className="person-mini-drawer-open-btn"
-                                                    onClick={() => handlePushFilm(film)}
-                                                  >
-                                                    Open
-                                                  </button>
-                                                </div>
-                                              );
-                                            })}
-                                          </div>
-                                        </div>
-                                      )}
-
-                                      {personLibraryMatches.onWatchlist.length > 0 && (
-                                        <div>
-                                          <div className="person-mini-drawer-group-label">
-                                            On Your Watchlist ({personLibraryMatches.onWatchlist.length})
-                                          </div>
-                                          <div className="person-mini-drawer-list">
-                                            {personLibraryMatches.onWatchlist.map((film, idx) => {
-                                              const fTitle = film.title || film.name || film.Name;
-                                              const fYear = film.year || film.Year;
-                                              return (
-                                                <div key={film.id || `${fTitle}-${idx}`} className="person-mini-drawer-item">
-                                                  <div className="person-mini-drawer-film-meta">
-                                                    <span className="person-mini-drawer-film-title">{fTitle}</span>
-                                                    <span className="person-mini-drawer-film-sub">{fYear || 'N/A'}</span>
-                                                  </div>
-                                                  <button
-                                                    type="button"
-                                                    className="person-mini-drawer-open-btn"
-                                                    onClick={() => handlePushFilm(film)}
-                                                  >
-                                                    Log
-                                                  </button>
-                                                </div>
-                                              );
-                                            })}
-                                          </div>
-                                        </div>
-                                      )}
-                                    </div>
-                                  )}
-
-                                  {personCreditFilms.length > 0 && (
-                                    <div className="person-filmography-section">
-                                      <div className="person-mini-drawer-group-label">
-                                        Full Filmography ({personCreditFilms.length})
-                                      </div>
-                                      <div className="person-filmography-strip">
-                                        {personCreditFilms.map((film) => {
-                                          const fYear = film.year || (film.release_date ? parseInt(film.release_date.split('-')[0], 10) : null);
-                                          const posterSrc = film.posterUrl || film.poster || (film.poster_path ? `${TMDB_IMAGE_BASE}${film.poster_path}` : null);
-                                          const roleLabel = film.character || film.job || '';
-                                          return (
-                                            <button
-                                              key={film.id}
-                                              type="button"
-                                              className="person-filmography-card"
-                                              onClick={() => handlePushFilm({
-                                                id: film.id,
-                                                tmdbId: film.id,
-                                                title: film.title,
-                                                name: film.title,
-                                                year: fYear,
-                                                poster: posterSrc,
-                                                posterUrl: posterSrc,
-                                                rating: film.vote_average || 0
-                                              })}
-                                              title={roleLabel ? `${film.title}${fYear ? ` (${fYear})` : ''} — ${roleLabel}` : `${film.title}${fYear ? ` (${fYear})` : ''}`}
-                                            >
-                                              <div className="person-filmography-poster">
-                                                <PosterImage
-                                                  src={posterSrc}
-                                                  name={film.title}
-                                                  year={fYear}
-                                                />
-                                              </div>
-                                              <span className="person-filmography-title">{film.title}</span>
-                                              <span className="person-filmography-sub">
-                                                {fYear || 'N/A'}{film.vote_average ? ` • ★ ${film.vote_average}` : ''}
-                                              </span>
-                                            </button>
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
-                                  )}
-                                </>
-                              )}
-                            </div>
-                          )}
-
-                        {/* Tab Content: Similar Movies */}
+                          {/* Tab Content: Similar Movies */}
                         {contentTab === 'similar' && similarMovies.length > 0 && (
                           <div style={{
                             display: 'grid',
@@ -2401,6 +2269,136 @@ export default function QuickLogModal({
                         </div>
                       </div>
                     </form>
+
+                    {/* Full-Width Cast & Director Filmography Drawer */}
+                    {contentTab === 'cast' && selectedPerson && (
+                      <div className="person-mini-drawer">
+                        <div className="person-mini-drawer-header">
+                          <div className="person-mini-drawer-title">
+                            <span>{selectedPerson.name}</span>
+                            <span className="person-mini-drawer-role">{selectedPerson.role}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="person-mini-drawer-close"
+                            onClick={() => setSelectedPerson(null)}
+                            aria-label="Close person drawer"
+                            title="Close"
+                          >
+                            ×
+                          </button>
+                        </div>
+
+                        {isLoadingPersonCredits && personLibraryMatches.inDiary.length === 0 && personLibraryMatches.onWatchlist.length === 0 && personCreditFilms.length === 0 ? (
+                          <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                            Loading filmography...
+                          </div>
+                        ) : (
+                          <>
+                            {(personLibraryMatches.inDiary.length > 0 || personLibraryMatches.onWatchlist.length > 0) ? (
+                              <div className="person-mini-drawer-pills">
+                                {personLibraryMatches.inDiary.map((film, idx) => {
+                                  const fTitle = film.title || film.name || film.Name;
+                                  const fYear = film.year || film.Year;
+                                  return (
+                                    <button
+                                      key={`diary-${film.id || `${fTitle}-${idx}`}`}
+                                      type="button"
+                                      className="person-mini-drawer-pill is-diary"
+                                      onClick={() => handlePushFilm(film)}
+                                    >
+                                      <span className="person-mini-drawer-pill-title">{fTitle}</span>
+                                      {fYear && <span className="person-mini-drawer-pill-year">{fYear}</span>}
+                                      <span className="person-mini-drawer-pill-status">
+                                        {film.rating ? `★ ${Number(film.rating).toFixed(1)}` : 'Logged'}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                                {personLibraryMatches.onWatchlist.map((film, idx) => {
+                                  const fTitle = film.title || film.name || film.Name;
+                                  const fYear = film.year || film.Year;
+                                  return (
+                                    <button
+                                      key={`wl-${film.id || `${fTitle}-${idx}`}`}
+                                      type="button"
+                                      className="person-mini-drawer-pill is-watchlist"
+                                      onClick={() => handlePushFilm(film)}
+                                    >
+                                      <span className="person-mini-drawer-pill-title">{fTitle}</span>
+                                      {fYear && <span className="person-mini-drawer-pill-year">{fYear}</span>}
+                                      <span className="person-mini-drawer-pill-status">Watchlist</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: personCreditFilms.length > 0 ? '10px' : 0 }}>
+                                No matching films in your Diary or Watchlist yet.
+                              </div>
+                            )}
+
+                            {personCreditFilms.length > 0 && (
+                              <div className="person-filmography-section">
+                                <div className="person-mini-drawer-group-label">
+                                  Full Filmography ({personCreditFilms.length})
+                                </div>
+                                <div className="person-filmography-strip">
+                                  {personCreditFilms.map((film) => {
+                                    const fYear = film.year || (film.release_date ? parseInt(film.release_date.split('-')[0], 10) : null);
+                                    const posterSrc = film.posterUrl || film.poster || (film.poster_path ? `${TMDB_IMAGE_BASE}${film.poster_path}` : null);
+                                    const roleLabel = film.character || film.job || '';
+                                    const filmObj = {
+                                      id: film.id,
+                                      tmdbId: film.id,
+                                      title: film.title,
+                                      name: film.title,
+                                      year: fYear,
+                                      poster: posterSrc,
+                                      posterUrl: posterSrc,
+                                      rating: film.vote_average || 0
+                                    };
+                                    const diaryMatch = personLibraryMatches.inDiary.find(d => isSameFilm(d, filmObj));
+                                    const watchlistMatch = !diaryMatch && personLibraryMatches.onWatchlist.find(w => isSameFilm(w, filmObj));
+                                    return (
+                                      <button
+                                        key={film.id}
+                                        type="button"
+                                        className="person-filmography-card"
+                                        onClick={() => handlePushFilm(filmObj)}
+                                        title={roleLabel ? `${film.title}${fYear ? ` (${fYear})` : ''} — ${roleLabel}` : `${film.title}${fYear ? ` (${fYear})` : ''}`}
+                                      >
+                                        <div className="person-filmography-poster">
+                                          <PosterImage
+                                            src={posterSrc}
+                                            name={film.title}
+                                            year={fYear}
+                                          />
+                                          {(diaryMatch || watchlistMatch) && (
+                                            <span className={`person-filmography-badge ${diaryMatch ? 'is-diary' : 'is-watchlist'}`}>
+                                              {diaryMatch
+                                                ? (diaryMatch.rating ? `★ ${Number(diaryMatch.rating).toFixed(1)}` : 'Logged')
+                                                : 'Watchlist'}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <span className="person-filmography-title">{film.title}</span>
+                                        <span className="person-filmography-sub">
+                                          {fYear || 'N/A'}{film.vote_average ? ` • ★ ${film.vote_average}` : ''}
+                                        </span>
+                                        {roleLabel && (
+                                          <span className="person-filmography-role">{roleLabel}</span>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

@@ -213,6 +213,45 @@ export async function fetchMovieDetailsById(tmdbId) {
   }
 }
 
+export async function fetchDiscoverByGenreIds(genreIds, voteCountGte = 500, page = 1) {
+  if (!TMDB_API_KEY || !genreIds) return [];
+  const cacheKey = `discover_genres_${genreIds}_vc${voteCountGte}_p${page}`;
+  const cache = getCache();
+  if (cache[cacheKey]) return cache[cacheKey];
+
+  try {
+    const url = `${TMDB_BASE_URL}/discover/movie?api_key=${TMDB_API_KEY}&with_genres=${genreIds}&sort_by=popularity.desc&vote_count.gte=${voteCountGte}&page=${page}`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const data = await res.json();
+
+    const results = (data.results || []).slice(0, 20).map(m => ({
+      id: m.id,
+      tmdbId: m.id,
+      name: m.title || m.original_title,
+      title: m.title || m.original_title,
+      year: m.release_date ? parseInt(m.release_date.split('-')[0], 10) : null,
+      director: '',
+      genre: 'Cinema',
+      overview: m.overview || '',
+      rating: m.vote_average ? Number(m.vote_average.toFixed(1)) : 0,
+      voteAverage: m.vote_average ? Number(m.vote_average.toFixed(1)) : 0,
+      voteCount: m.vote_count || 0,
+      poster: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
+      posterUrl: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
+      backdrop: m.backdrop_path ? `${TMDB_IMAGE_BASE}${m.backdrop_path}` : null,
+      runtime: 115
+    }));
+
+    cache[cacheKey] = results;
+    setCache(cache);
+    return results;
+  } catch (err) {
+    console.error('fetchDiscoverByGenreIds error:', err);
+    return [];
+  }
+}
+
 export async function fetchDiscoverByGenre(genreName) {
   return fetchMoviesByGenreName(genreName);
 }

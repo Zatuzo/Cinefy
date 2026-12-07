@@ -105,6 +105,25 @@ export default function App() {
   const [quickLogFilm, setQuickLogFilm] = useState(null);
   const [isUploadOpen, setIsUploadOpen] = useState(false);
 
+  // Sync QuickLogModal with ?movie=<tmdbId> on initial load and popstate
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const movieParam = new URLSearchParams(window.location.search).get('movie');
+      if (movieParam) {
+        const parsedId = Number(movieParam) || movieParam;
+        setQuickLogFilm({ tmdbId: parsedId, id: parsedId });
+        setIsQuickLogOpen(true);
+      } else {
+        setIsQuickLogOpen(false);
+        setQuickLogFilm(null);
+      }
+    };
+
+    syncFromUrl();
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
+
   // Scroll to top when switching tabs
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -318,7 +337,14 @@ export default function App() {
         initialMovie={quickLogFilm}
         diary={diary}
         watchlist={watchlist}
-        onClose={() => setIsQuickLogOpen(false)}
+        onClose={() => {
+          setIsQuickLogOpen(false);
+          const url = new URL(window.location.href);
+          if (url.searchParams.has('movie')) {
+            url.searchParams.delete('movie');
+            window.history.pushState(null, '', url.toString());
+          }
+        }}
         onSaveFilm={handleSaveFilm}
         onDeleteFilm={handleDeleteFilm}
         onToggleWatchlist={handleToggleWatchlist}
