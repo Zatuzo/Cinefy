@@ -252,8 +252,47 @@ export default function App() {
 
       const rows = Array.isArray(remoteRows) ? remoteRows : [];
       const diaryRows = Array.isArray(remoteDiaryRows) ? remoteDiaryRows : [];
+      const isDemoMode = libraryModeRef.current === 'demo';
 
-      if (diaryRows.length > 0) {
+      if (isDemoMode) {
+        const remoteWatched = rows.filter((r) => r.status === 'watched');
+        const remoteWatchlist = rows.filter((r) => r.status === 'watchlist');
+        const nextDiary = diaryRows.length > 0
+          ? diaryRows.map((row) => ({
+              id: row.entry_id,
+              tmdbId: row.tmdb_id || undefined,
+              name: row.title || 'Untitled',
+              title: row.title || 'Untitled',
+              year: row.year || undefined,
+              rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : undefined,
+              watchedDate: row.watched_date || undefined,
+              review: row.review || undefined,
+              rewatch: Boolean(row.rewatch)
+            }))
+          : remoteWatched.map((row) => ({
+              id: row.tmdb_id,
+              tmdbId: row.tmdb_id,
+              name: row.title || 'Untitled',
+              title: row.title || 'Untitled',
+              year: row.year || undefined,
+              rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : undefined,
+              watchedDate: row.watched_date || undefined,
+              review: row.review || undefined
+            }));
+        const diaryTmdbIds = new Set(nextDiary.map((d) => getTmdbId(d)).filter(Boolean));
+        const nextWatchlist = remoteWatchlist
+          .filter((row) => !diaryTmdbIds.has(row.tmdb_id))
+          .map((row) => ({
+            id: row.tmdb_id,
+            tmdbId: row.tmdb_id,
+            name: row.title || 'Untitled',
+            year: row.year || undefined
+          }));
+        setDiary(nextDiary);
+        setWatchlist(nextWatchlist);
+        libraryModeRef.current = 'user';
+        setLibraryMode('user');
+      } else if (diaryRows.length > 0) {
         setDiary((prev) => {
           const next = [...prev];
           for (const row of diaryRows) {
@@ -279,7 +318,7 @@ export default function App() {
         });
       }
 
-      if (rows.length > 0 || diaryRows.length > 0) {
+      if (!isDemoMode && (rows.length > 0 || diaryRows.length > 0)) {
         // 1. Merge remote watched & watchlist rows into local state
         const remoteWatched = rows.filter((r) => r.status === 'watched');
         const remoteWatchlist = rows.filter((r) => r.status === 'watchlist');
@@ -673,6 +712,30 @@ export default function App() {
       setWatchlist(newWatchlist);
     }
     setLibraryMode('user');
+
+    if (session?.user) {
+      const uid = session.user.id;
+      const upsertMap = new Map();
+      for (const item of newWatchlist || []) {
+        const row = buildLibraryRow(uid, item, 'watchlist', 0);
+        if (row) upsertMap.set(row.tmdb_id, row);
+      }
+      for (const item of newDiary || []) {
+        const row = buildLibraryRow(uid, item, 'watched', 0);
+        if (row) upsertMap.set(row.tmdb_id, row);
+      }
+      if (upsertMap.size > 0) {
+        upsertRowsToCloud(Array.from(upsertMap.values()));
+      }
+      if (newDiary && newDiary.length > 0) {
+        const diaryEntryRows = newDiary
+          .map((item) => buildDiaryEntryRow(uid, item))
+          .filter(Boolean);
+        if (diaryEntryRows.length > 0) {
+          upsertDiaryEntriesToCloud(diaryEntryRows);
+        }
+      }
+    }
   };
 
   const handleLoadDemoProfile = () => {
@@ -685,6 +748,27 @@ export default function App() {
     setDiary([]);
     setWatchlist([]);
     setLibraryMode('empty');
+    try {
+      localStorage.removeItem('cinefy_continue_watching');
+      window.dispatchEvent(new Event('cinefy:continue-watching-updated'));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleExportBackup = () => {
+    const payload = {
+      diary,
+      watchlist,
+      exportedAt: new Date().toISOString()
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cinefy-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleOpenQuickLog = (film = null) => {
@@ -707,6 +791,7 @@ export default function App() {
         onOpenUpload={() => setIsUploadOpen(true)}
         onLoadDemoProfile={handleLoadDemoProfile}
         onClearLocalData={handleClearLocalData}
+        onExportBackup={handleExportBackup}
         libraryMode={libraryMode}
         onSelectMovie={(m) => handleOpenQuickLog(m)}
         totalFilms={diary.length}
@@ -789,6 +874,7 @@ export default function App() {
           {currentTab === 'analytics' && (
             <AnalyticsView
               diary={diary}
+              watchlist={watchlist}
               onSelectMovie={handleOpenQuickLog}
             />
           )}
@@ -818,6 +904,10 @@ export default function App() {
         isOpen={isUploadOpen}
         onClose={() => setIsUploadOpen(false)}
         onDataLoaded={handleDataLoaded}
+        onNavigateDiary={() => {
+          setIsUploadOpen(false);
+          setActiveView('diary');
+        }}
       />
     </div>
   );

@@ -16,7 +16,8 @@ import {
   X,
   LogIn,
   LogOut,
-  Cloud
+  Cloud,
+  Download
 } from 'lucide-react';
 import { searchTMDbMovies } from '../services/tmdb';
 import PosterImage from './PosterImage';
@@ -28,6 +29,7 @@ export default function CinefyNavbar({
   onOpenUpload,
   onLoadDemoProfile,
   onClearLocalData,
+  onExportBackup,
   libraryMode = 'demo',
   onSelectMovie,
   totalFilms = 0,
@@ -48,6 +50,13 @@ export default function CinefyNavbar({
   const [authEmail, setAuthEmail] = useState('');
   const [authStatus, setAuthStatus] = useState('');
   const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  useEffect(() => {
+    if (!confirmClear) return;
+    const timer = setTimeout(() => setConfirmClear(false), 3000);
+    return () => clearTimeout(timer);
+  }, [confirmClear]);
 
   const searchInputRef = useRef(null);
   const searchModalRef = useRef(null);
@@ -118,7 +127,7 @@ export default function CinefyNavbar({
     { id: 'diary', label: 'Diary', icon: Calendar },
     { id: 'watchlist', label: 'Watchlist', icon: Bookmark },
     { id: 'mixes', label: 'Mixes', icon: Disc3 },
-    { id: 'semantic', label: 'Semantic', icon: Compass },
+    { id: 'semantic', label: 'Vibe', icon: Compass },
     { id: 'analytics', label: 'Analytics', icon: BarChart2 },
     { id: 'rewind', label: 'Rewind', icon: Sparkles }
   ];
@@ -212,11 +221,11 @@ export default function CinefyNavbar({
               type="button"
               className={`cf-profile-btn ${isProfileOpen ? 'active' : ''}`}
               onClick={() => setIsProfileOpen(!isProfileOpen)}
-              title="Zatuzo Profile"
+              title={user ? (user.user_metadata?.full_name || user.email || 'User Profile') : (libraryMode === 'demo' ? 'Demo Profile' : 'Guest Curator')}
               aria-label="User Profile"
             >
               <div className="cf-avatar">
-                <span>{user?.email ? user.email[0].toUpperCase() : 'Z'}</span>
+                <span>{user?.email ? user.email[0].toUpperCase() : (libraryMode === 'demo' ? 'D' : 'G')}</span>
               </div>
             </button>
 
@@ -224,7 +233,7 @@ export default function CinefyNavbar({
               <div className="cf-profile-menu">
                 <div className="cf-profile-header">
                   <div style={{ fontWeight: '800', fontSize: '14px', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {user?.user_metadata?.full_name || user?.email || 'Zatuzo'}
+                    {user?.user_metadata?.full_name || user?.email || (libraryMode === 'demo' ? 'Demo Profile' : 'Guest Curator')}
                   </div>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                     {user ? (
@@ -233,7 +242,7 @@ export default function CinefyNavbar({
                         <span>{isSyncing ? 'Syncing library...' : 'Cloud Sync Active'}</span>
                       </>
                     ) : (
-                      <span>CineMetrics Curator</span>
+                      <span>{libraryMode === 'demo' ? 'Demo Profile' : 'Guest Curator'}</span>
                     )}
                   </div>
                 </div>
@@ -255,7 +264,7 @@ export default function CinefyNavbar({
                       <div style={{ padding: '6px 8px 8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                         {!isAuthConfigured ? (
                           <div style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.35 }}>
-                            Set VITE_SUPABASE_URL &amp; VITE_SUPABASE_ANON_KEY to enable cloud sync.
+                            Cloud sync unavailable in this environment (using local storage).
                           </div>
                         ) : (
                           <>
@@ -377,16 +386,35 @@ export default function CinefyNavbar({
                   <Settings size={14} style={{ color: 'var(--accent-ruby)' }} />
                   <span>Import Letterboxd Data</span>
                 </button>
-                {onLoadDemoProfile && (
+                {onExportBackup && (
+                  <button className="cf-menu-btn" onClick={() => { onExportBackup(); setIsProfileOpen(false); }}>
+                    <Download size={14} style={{ color: '#4ade80' }} />
+                    <span>Export Backup (JSON)</span>
+                  </button>
+                )}
+                {onLoadDemoProfile && libraryMode !== 'demo' && (
                   <button className="cf-menu-btn" onClick={() => { onLoadDemoProfile(); setIsProfileOpen(false); }}>
                     <Sparkles size={14} style={{ color: '#38bdf8' }} />
-                    <span>{libraryMode === 'demo' ? 'Reload Demo Profile' : 'Load Demo Profile'}</span>
+                    <span>Load Demo Profile</span>
                   </button>
                 )}
                 {onClearLocalData && (
-                  <button className="cf-menu-btn" onClick={() => { onClearLocalData(); setIsProfileOpen(false); }}>
+                  <button
+                    className="cf-menu-btn"
+                    onClick={() => {
+                      if (!confirmClear) {
+                        setConfirmClear(true);
+                        return;
+                      }
+                      setConfirmClear(false);
+                      onClearLocalData();
+                      setIsProfileOpen(false);
+                    }}
+                  >
                     <X size={14} style={{ color: '#f87171' }} />
-                    <span>Clear Local Data</span>
+                    <span style={confirmClear ? { color: '#f87171', fontWeight: 700 } : undefined}>
+                      {confirmClear ? 'Confirm Clear Data?' : 'Clear Local Data'}
+                    </span>
                   </button>
                 )}
               </div>

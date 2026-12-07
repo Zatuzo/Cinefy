@@ -408,20 +408,26 @@
 
   .cf-rail-nav {
     flex-direction: row;
-    justify-content: space-around;
+    justify-content: flex-start;
     flex: 1;
     gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
   .cf-rail-item {
     width: auto;
-    min-width: 40px;
+    min-width: 54px;
     min-height: 44px;
     padding: 4px 6px;
+    flex-shrink: 0;
   }
 
   .cf-rail-label {
-    display: none;
+    display: block;
+    font-size: 9px;
+    line-height: 1.1;
+    margin-top: 2px;
   }
 
   .cf-rail-log-btn {

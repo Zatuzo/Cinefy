@@ -488,7 +488,7 @@ export default function HomeView({
                 className="onboarding-btn-primary"
                 onClick={onOpenUpload}
               >
-                Import Letterboxd ZIP/CSV
+                Import Letterboxd CSV
               </button>
             )}
             {libraryMode === 'demo' && onClearLocalData && (

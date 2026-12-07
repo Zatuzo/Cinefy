@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { X, Upload, CheckCircle2, FileSpreadsheet, Film, Bookmark, Info } from 'lucide-react';
 import { processLetterboxdFiles } from '../services/csvParser';
 
-export default function UploadModal({ isOpen, onClose, onDataLoaded }) {
+export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateDiary }) {
   const [dragActive, setDragActive] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -52,7 +52,7 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded }) {
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ width: '540px' }}>
+      <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ width: 'min(540px, 92vw)' }}>
         {/* Modal Header */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -199,7 +199,12 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded }) {
         </div>
 
         {/* Modal Actions */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '20px', borderTop: '1px solid var(--border-subtle)', paddingTop: '14px' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px', borderTop: '1px solid var(--border-subtle)', paddingTop: '14px' }}>
+          {importedSummary && onNavigateDiary && (
+            <button type="button" className="btn-primary" onClick={onNavigateDiary}>
+              View Diary
+            </button>
+          )}
           <button type="button" className="btn-secondary" onClick={onClose}>
             Done
           </button>

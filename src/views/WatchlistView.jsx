@@ -55,6 +55,13 @@ export default function WatchlistView({
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'table'
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(60);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState(null);
+
+  useEffect(() => {
+    if (!confirmDeleteKey) return;
+    const timer = setTimeout(() => setConfirmDeleteKey(null), 3000);
+    return () => clearTimeout(timer);
+  }, [confirmDeleteKey]);
 
   useEffect(() => {
     setVisibleCount(60);
@@ -578,11 +585,35 @@ export default function WatchlistView({
                         {onRemoveFromWatchlist && (
                           <button
                             className="diary-action-btn"
-                            onClick={() => onRemoveFromWatchlist(film)}
-                            title="Remove from watchlist"
-                            aria-label="Remove film"
+                            onClick={() => {
+                              const filmKey = String(film.id ?? film.tmdbId ?? film.name ?? film.title ?? '');
+                              if (confirmDeleteKey !== filmKey) {
+                                setConfirmDeleteKey(filmKey);
+                                return;
+                              }
+                              setConfirmDeleteKey(null);
+                              onRemoveFromWatchlist(film);
+                            }}
+                            title={
+                              confirmDeleteKey === String(film.id ?? film.tmdbId ?? film.name ?? film.title ?? '')
+                                ? 'Click again to confirm removal'
+                                : 'Remove from watchlist'
+                            }
+                            aria-label={
+                              confirmDeleteKey === String(film.id ?? film.tmdbId ?? film.name ?? film.title ?? '')
+                                ? 'Confirm remove film'
+                                : 'Remove film'
+                            }
                           >
-                            <Trash2 size={14} style={{ color: 'var(--text-dim)' }} />
+                            <Trash2
+                              size={14}
+                              style={{
+                                color:
+                                  confirmDeleteKey === String(film.id ?? film.tmdbId ?? film.name ?? film.title ?? '')
+                                    ? '#f87171'
+                                    : 'var(--text-dim)'
+                              }}
+                            />
                           </button>
                         )}
                       </div>
