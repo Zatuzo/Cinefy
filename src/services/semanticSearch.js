@@ -1,6 +1,19 @@
-// src/services/semanticSearch.js
+import { supabase, isSupabaseConfigured } from './supabaseClient';
+import { classifyMovieVibe } from './vibeClassifier';
+import { fetchMovieDetailsById } from './tmdb';
 
-// Common film & genre synonym mappings to bridge conceptual vibes to keywords
+const GEMINI_API_KEY =
+  import.meta.env.VITE_GEMINI_API_KEY ||
+  import.meta.env.VITE_GCP_API_KEY ||
+  '';
+
+const EMBEDDING_MODEL = 'gemini-embedding-001';
+const EMBEDDING_DIM = 768;
+
+// In-memory cache for query embeddings during the current session
+const queryEmbeddingCache = new Map();
+
+// Common film & genre synonym mappings to bridge conceptual vibes to keywords (fallback)
 const VIBE_SYNONYMS = {
   'animated': ['animation', 'anime', 'cartoon', 'pixar', 'ghibli', 'stop-motion'],
   'animation': ['animated', 'anime', 'cartoon', 'ghibli'],
@@ -38,17 +51,278 @@ const STOP_WORDS = new Set([
   'to', 'was', 'what', 'when', 'where', 'who', 'will', 'with', 'movie', 'movies', 'film', 'films'
 ]);
 
-// Simple Porter-style suffix stemmer for flexible English word matching
+export const isSemanticVectorEnabled = Boolean(isSupabaseConfigured && GEMINI_API_KEY);
+
+function getTmdbId(movie) {
+  const raw = movie?.tmdbId ?? movie?.tmdb_id ?? movie?.id;
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+export function buildMovieVibeText(movie) {
+  const title = movie?.name || movie?.title || movie?.Name || 'Untitled';
+  const year = movie?.year || movie?.Year || (movie?.release_date ? String(movie.release_date).slice(0, 4) : '');
+  const genres = Array.isArray(movie?.genres)
+    ? movie.genres.map(g => (typeof g === 'string' ? g : g?.name)).filter(Boolean).join(', ')
+    : (movie?.genre || movie?.Genre || '');
+  const director = movie?.director || movie?.Director || '';
+  const overview = movie?.overview || movie?.Overview || '';
+  const vibeBucket = classifyMovieVibe(movie);
+
+  return [
+    `Title: ${title}${year ? ` (${year})` : ''}`,
+    genres ? `Genres: ${genres}` : '',
+    director ? `Director: ${director}` : '',
+    `Aesthetic Tone: ${vibeBucket}`,
+    overview ? `Synopsis & Themes: ${overview}` : ''
+  ]
+    .filter(Boolean)
+    .join('. ');
+}
+
+function l2Normalize(vec) {
+  const norm = Math.sqrt(vec.reduce((sum, v) => sum + v * v, 0));
+  if (!norm || norm === 0) return vec;
+  return vec.map(v => Number((v / norm).toFixed(6)));
+}
+
+export async function generateGeminiEmbedding(text, taskType = 'RETRIEVAL_QUERY') {
+  if (!GEMINI_API_KEY || !text?.trim()) return null;
+
+  const cacheKey = `${taskType}:${text.trim().toLowerCase()}`;
+  if (taskType === 'RETRIEVAL_QUERY' && queryEmbeddingCache.has(cacheKey)) {
+    return queryEmbeddingCache.get(cacheKey);
+  }
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${EMBEDDING_MODEL}:embedContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: `models/${EMBEDDING_MODEL}`,
+      content: { parts: [{ text: text.trim() }] },
+      taskType,
+      outputDimensionality: EMBEDDING_DIM
+    })
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Gemini embedding failed (${res.status}): ${errText}`);
+  }
+
+  const data = await res.json();
+  const values = data?.embedding?.values;
+  if (!Array.isArray(values) || values.length !== EMBEDDING_DIM) {
+    throw new Error('Unexpected embedding payload from Gemini');
+  }
+
+  // Normalize truncated 768-dim Matryoshka vectors for accurate cosine similarity
+  const normalized = l2Normalize(values);
+
+  if (taskType === 'RETRIEVAL_QUERY') {
+    queryEmbeddingCache.set(cacheKey, normalized);
+  }
+
+  return normalized;
+}
+
+/**
+ * Checks Supabase `movie_embeddings` for missing watchlist movies and indexes them
+ * in small concurrent batches so each film is embedded only once globally.
+ */
+export async function syncWatchlistEmbeddings(watchlist = [], { onProgress, maxBatch = 25 } = {}) {
+  if (!isSemanticVectorEnabled || !Array.isArray(watchlist) || watchlist.length === 0) {
+    return { indexed: 0, total: 0 };
+  }
+
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData?.session) {
+    // Only authenticated users can insert into movie_embeddings per RLS
+    return { indexed: 0, total: watchlist.length, requiresAuth: true };
+  }
+
+  const candidates = watchlist
+    .map(movie => ({ movie, tmdbId: getTmdbId(movie) }))
+    .filter(item => item.tmdbId !== null);
+
+  if (candidates.length === 0) return { indexed: 0, total: 0 };
+
+  const ids = candidates.map(c => c.tmdbId);
+  const { data: existingRows, error: fetchErr } = await supabase
+    .from('movie_embeddings')
+    .select('tmdb_id')
+    .in('tmdb_id', ids);
+
+  if (fetchErr) {
+    console.warn('Could not check existing movie_embeddings:', fetchErr.message);
+    return { indexed: 0, total: candidates.length };
+  }
+
+  const existingSet = new Set((existingRows || []).map(r => Number(r.tmdb_id)));
+  const missing = candidates.filter(c => !existingSet.has(c.tmdbId));
+
+  if (missing.length === 0) {
+    return { indexed: 0, total: candidates.length, upToDate: true };
+  }
+
+  let newlyIndexed = 0;
+  const CONCURRENCY = 3;
+
+  for (let i = 0; i < missing.length; i += CONCURRENCY) {
+    const chunk = missing.slice(i, i + CONCURRENCY);
+    const rowsToInsert = [];
+
+    await Promise.all(
+      chunk.map(async ({ movie, tmdbId }) => {
+        try {
+          const title = movie.name || movie.title || movie.Name || `Movie #${tmdbId}`;
+          const vibeText = buildMovieVibeText(movie);
+          const embedding = await generateGeminiEmbedding(vibeText, 'RETRIEVAL_DOCUMENT');
+          if (embedding) {
+            rowsToInsert.push({
+              tmdb_id: tmdbId,
+              title,
+              vibe_text: vibeText,
+              poster_path: movie.poster_path || movie.poster || null,
+              release_year: String(movie.year || movie.Year || (movie.release_date || '').slice(0, 4) || ''),
+              embedding: `[${embedding.join(',')}]`
+            });
+          }
+        } catch (err) {
+          console.warn(`Failed embedding movie ${tmdbId}:`, err.message);
+        }
+      })
+    );
+
+    if (rowsToInsert.length > 0) {
+      const { error: upsertErr } = await supabase
+        .from('movie_embeddings')
+        .upsert(rowsToInsert, { onConflict: 'tmdb_id', ignoreDuplicates: true });
+
+      if (!upsertErr) {
+        newlyIndexed += rowsToInsert.length;
+        onProgress?.({ indexed: newlyIndexed, remaining: missing.length - newlyIndexed });
+      }
+    }
+
+    if (i + CONCURRENCY < missing.length) {
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+  }
+
+  return { indexed: newlyIndexed, total: candidates.length };
+}
+
+/**
+ * Performs semantic vector search via Supabase `match_movies` RPC and falls back
+ * to local keyword/synonym matching if vector search is unavailable or unindexed.
+ */
+export async function searchMoviesSemantically(watchlist = [], query = '', { scope = 'watchlist' } = {}) {
+  const trimmed = query?.trim();
+  if (!trimmed) return { results: [], mode: 'idle' };
+
+  if (isSemanticVectorEnabled) {
+    try {
+      const queryVec = await generateGeminiEmbedding(trimmed, 'RETRIEVAL_QUERY');
+      if (queryVec) {
+        const { data, error } = await supabase.rpc('match_movies', {
+          query_embedding: `[${queryVec.join(',')}]`,
+          match_threshold: 0.42,
+          match_count: 40
+        });
+
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const watchlistById = new Map();
+          watchlist.forEach(m => {
+            const id = getTmdbId(m);
+            if (id !== null) watchlistById.set(id, m);
+          });
+
+          const vectorMatches = (
+            await Promise.all(
+              data.map(async row => {
+                const tmdbId = Number(row.tmdb_id);
+                const localMovie = watchlistById.get(tmdbId);
+
+                if (scope === 'watchlist' && !localMovie) {
+                  return null;
+                }
+
+                // Cosine similarity typically sits in [0.42, 0.85] for 768d embeddings;
+                // scale cleanly to a 62% - 99% human-readable match badge
+                const rawSim = Number(row.similarity || 0);
+                const matchScore = Math.max(
+                  62,
+                  Math.min(99, Math.round(58 + ((rawSim - 0.4) / 0.45) * 40))
+                );
+
+                let fallbackMovie = null;
+                if (!localMovie) {
+                  let posterPath = row.poster_path || null;
+                  let releaseYear = row.release_year || '';
+                  if (!posterPath) {
+                    try {
+                      const details = await fetchMovieDetailsById(tmdbId);
+                      if (details) {
+                        posterPath = details.poster_path || details.poster || null;
+                        releaseYear = releaseYear || String(details.year || '');
+                      }
+                    } catch {
+                      // ignore hydration error
+                    }
+                  }
+                  fallbackMovie = {
+                    id: tmdbId,
+                    tmdbId,
+                    name: row.title,
+                    title: row.title,
+                    overview: row.vibe_text,
+                    poster_path: posterPath,
+                    poster: posterPath,
+                    year: releaseYear,
+                    Year: releaseYear
+                  };
+                }
+
+                return {
+                  ...(localMovie || fallbackMovie),
+                  matchScore,
+                  isVectorMatch: true
+                };
+              })
+            )
+          ).filter(Boolean);
+
+          if (vectorMatches.length > 0) {
+            return { results: vectorMatches, mode: 'pgvector' };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('pgvector search failed, falling back to local matcher:', err.message);
+    }
+  }
+
+  // Fallback to synchronous keyword/synonym matcher
+  return {
+    results: searchWatchlistByVibe(watchlist, trimmed),
+    mode: 'keyword'
+  };
+}
+
+// --- Keyword / Stemmer Fallback Matcher ---
+
 function stemWord(word) {
   if (!word || word.length <= 3) return word;
   let w = word.toLowerCase();
 
-  // Common suffixes
   if (w.endsWith('ingly')) return w.slice(0, -5);
   if (w.endsWith('ing')) return w.slice(0, -3);
   if (w.endsWith('edly')) return w.slice(0, -4);
-  if (w.endsWith('ated')) return w.slice(0, -2); // animated -> animat
-  if (w.endsWith('ation')) return w.slice(0, -3); // animation -> animat
+  if (w.endsWith('ated')) return w.slice(0, -2);
+  if (w.endsWith('ation')) return w.slice(0, -3);
   if (w.endsWith('ations')) return w.slice(0, -4);
   if (w.endsWith('ed')) return w.slice(0, -2);
   if (w.endsWith('ies')) return w.slice(0, -3) + 'y';
@@ -81,7 +355,6 @@ export function searchWatchlistByVibe(watchlist = [], query = '') {
   const rawQueryTerms = tokenize(query);
   if (rawQueryTerms.length === 0) return [];
 
-  // Expand query with stemmed forms and conceptual synonyms
   const querySet = new Set(rawQueryTerms);
   const stemmedQueryTerms = new Set();
   const synonymTerms = new Set();
@@ -110,8 +383,6 @@ export function searchWatchlistByVibe(watchlist = [], query = '') {
       const overviewTerms = tokenize(overview);
       const directorTerms = tokenize(director);
 
-      // Collect all tokens with their source weights
-      // Genres & Title carry highest semantic intent for "vibes"
       let totalMatchPoints = 0;
       let matchedAspects = 0;
 
@@ -120,28 +391,24 @@ export function searchWatchlistByVibe(watchlist = [], query = '') {
         terms.forEach(t => {
           const stemmedDocWord = stemWord(t);
 
-          // 1. Direct hit with original query terms
           if (querySet.has(t)) {
             fieldPoints += 3.5 * weightMultiplier;
             matchedAspects++;
             return;
           }
 
-          // 2. Stem match (e.g. animated <-> animation, thrills <-> thrilling)
           if (stemmedQueryTerms.has(stemmedDocWord)) {
             fieldPoints += 3.0 * weightMultiplier;
             matchedAspects++;
             return;
           }
 
-          // 3. Synonym hit (e.g. scifi -> space, romantic -> love)
           if (synonymTerms.has(t)) {
             fieldPoints += 2.0 * weightMultiplier;
             matchedAspects++;
             return;
           }
 
-          // 4. Substring / Prefix match for longer roots
           for (const qt of rawQueryTerms) {
             if (qt.length >= 4 && (t.startsWith(qt) || qt.startsWith(t) || t.includes(qt))) {
               fieldPoints += 1.8 * weightMultiplier;
@@ -153,7 +420,6 @@ export function searchWatchlistByVibe(watchlist = [], query = '') {
         return fieldPoints;
       };
 
-      // Weight genres heavily (x2.5), titles (x2.0), director (x1.5), overview (x1.0)
       totalMatchPoints += evaluateTerms(genreTerms, 2.5);
       totalMatchPoints += evaluateTerms(titleTerms, 2.0);
       totalMatchPoints += evaluateTerms(directorTerms, 1.5);
@@ -163,7 +429,6 @@ export function searchWatchlistByVibe(watchlist = [], query = '') {
         return null;
       }
 
-      // Compute normalized 65% - 99% match score
       const basePercentage = Math.min(
         99,
         Math.round(55 + (totalMatchPoints / (rawQueryTerms.length * 2.8)) * 30)

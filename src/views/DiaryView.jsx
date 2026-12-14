@@ -36,15 +36,20 @@ function formatCardDate(dateStr) {
 }
 
 function formatTableDate(dateStr, dayOfWeek) {
-  if (!dateStr || typeof dateStr !== 'string') return 'Undated';
+  if (!dateStr || typeof dateStr !== 'string') return { formatted: 'Undated', dayName: '' };
   try {
-    const d = new Date(dateStr);
-    const monthIdx = d.getMonth();
-    const day = d.getDate();
-    const year = d.getFullYear();
+    const parts = dateStr.slice(0, 10).split('-');
+    if (parts.length !== 3) return { formatted: dateStr, dayName: dayOfWeek || '' };
+    const year = parseInt(parts[0], 10);
+    const monthIdx = parseInt(parts[1], 10) - 1;
+    const day = parseInt(parts[2], 10);
+    if (Number.isNaN(year) || Number.isNaN(monthIdx) || Number.isNaN(day)) {
+      return { formatted: dateStr, dayName: dayOfWeek || '' };
+    }
+    const d = new Date(year, monthIdx, day);
     const dayName = dayOfWeek || d.toLocaleDateString('en-US', { weekday: 'short' });
     return {
-      formatted: `${MONTH_NAMES[monthIdx]} ${day}, ${year}`,
+      formatted: `${MONTH_NAMES[monthIdx] || 'LOG'} ${day}, ${year}`,
       dayName
     };
   } catch {

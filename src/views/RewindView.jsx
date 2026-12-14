@@ -1,9 +1,9 @@
 // src/views/RewindView.jsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import confetti from 'canvas-confetti';
-import { Share2, Film, ChevronLeft, ChevronRight, Calendar, Sparkles, Clock, Star, Flame, Award } from 'lucide-react';
+import { Share2, Download, Check, Film, ChevronLeft, ChevronRight, Calendar, Sparkles, Clock, Star, Flame, Award } from 'lucide-react';
 import { calculateCinematicPersona } from '../data/personas';
-import { generateStoryCardBlob } from '../services/storyCard';
+import { generateStoryCard } from '../services/storyCard';
 import MovieCard from '../components/MovieCard';
 
 function getMonthYear(film) {
@@ -35,7 +35,11 @@ export default function RewindView({ diary = [], onSelectMovie }) {
   }, [diary]);
 
   const [selectedMonth, setSelectedMonth] = useState(() => months[0] || '2026-08');
+  const [timeframe, setTimeframe] = useState('month'); // 'month' | '30d' | 'all'
+  const [aspectRatio, setAspectRatio] = useState('story'); // 'story' | 'bento'
+  const [previewCard, setPreviewCard] = useState({ blob: null, dataUrl: '' });
   const [isExporting, setIsExporting] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState('');
 
   // Synchronize selectedMonth if months array changes
   const activeMonth = months.includes(selectedMonth) ? selectedMonth : (months[0] || '2026-08');
@@ -57,6 +61,25 @@ export default function RewindView({ diary = [], onSelectMovie }) {
   const monthFilms = useMemo(() => {
     return diary.filter(f => getMonthYear(f) === activeMonth);
   }, [diary, activeMonth]);
+
+  const scopedFilms = useMemo(() => {
+    if (timeframe === 'all') return diary;
+    if (timeframe === '30d') {
+      const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+      return diary.filter(f => {
+        const d = f.date || f.Watched_Date || f.Date;
+        const ts = d ? new Date(d).getTime() : NaN;
+        return !isNaN(ts) && ts >= cutoff;
+      });
+    }
+    return monthFilms;
+  }, [diary, monthFilms, timeframe]);
+
+  const timeframeLabel = useMemo(() => {
+    if (timeframe === 'all') return 'All Time';
+    if (timeframe === '30d') return 'Last 30 Days';
+    return formatMonthLabel(activeMonth);
+  }, [timeframe, activeMonth]);
 
   const persona = useMemo(() => calculateCinematicPersona(monthFilms), [monthFilms]);
 
@@ -127,39 +150,100 @@ export default function RewindView({ diary = [], onSelectMovie }) {
 
   const leadPoster = sortedMonthFilms[0]?.poster || sortedMonthFilms[0]?.Poster || null;
 
+  const scopedStats = useMemo(() => {
+    const count = scopedFilms.length;
+    const mins = scopedFilms.reduce((acc, f) => acc + (f.runtime || f.Runtime || 110), 0);
+    const hrs = mins / 60;
+    const rList = scopedFilms.filter(f => f.rating || f.Rating).map(f => Number(f.rating || f.Rating));
+    const avg = rList.length > 0 ? rList.reduce((a, b) => a + b, 0) / rList.length : null;
+    const top = [...scopedFilms].sort((a, b) => (b.rating ?? b.Rating ?? 0) - (a.rating ?? a.Rating ?? 0)).slice(0, 4);
+    return { count, hrs, avg, top };
+  }, [scopedFilms]);
+
+  useEffect(() => {
+    let active = true;
+    if (scopedFilms.length === 0) {
+      setPreviewCard({ blob: null, dataUrl: '' });
+      return;
+    }
+    generateStoryCard({
+      timeframeLabel,
+      monthYear: activeMonth,
+      aspectRatio,
+      totalFilms: scopedStats.count,
+      totalHours: scopedStats.hrs,
+      avgRating: scopedStats.avg,
+      topFilms: scopedStats.top,
+      films: scopedFilms
+    }).then(res => {
+      if (active && res) setPreviewCard(res);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [scopedFilms, scopedStats, timeframeLabel, activeMonth, aspectRatio]);
+
+  const triggerFeedback = (msg) => {
+    setExportFeedback(msg);
+    setTimeout(() => setExportFeedback(''), 2200);
+  };
+
+  const handleDownloadPng = async () => {
+    setIsExporting(true);
+    try {
+      const card = previewCard.blob ? previewCard : await generateStoryCard({
+        timeframeLabel,
+        monthYear: activeMonth,
+        aspectRatio,
+        totalFilms: scopedStats.count,
+        totalHours: scopedStats.hrs,
+        avgRating: scopedStats.avg,
+        topFilms: scopedStats.top,
+        films: scopedFilms
+      });
+      const url = URL.createObjectURL(card.blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `cinefy_${timeframe}_${aspectRatio}.png`;
+      link.click();
+      URL.revokeObjectURL(url);
+      confetti({ particleCount: 40, spread: 55, origin: { y: 0.6 } });
+      triggerFeedback('Downloaded!');
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const handleShareStory = async () => {
     setIsExporting(true);
     try {
-      const blob = await generateStoryCardBlob({
+      const card = previewCard.blob ? previewCard : await generateStoryCard({
+        timeframeLabel,
         monthYear: activeMonth,
-        persona,
-        totalFilms,
-        totalHours,
-        topDirector,
-        topGenres,
-        posterUrl: leadPoster
+        aspectRatio,
+        totalFilms: scopedStats.count,
+        totalHours: scopedStats.hrs,
+        avgRating: scopedStats.avg,
+        topFilms: scopedStats.top,
+        films: scopedFilms
       });
 
-      confetti({
-        particleCount: 50,
-        spread: 60,
-        origin: { y: 0.6 }
-      });
-
-      // Try native Web Share if available
-      if (navigator.canShare && navigator.canShare({ files: [new File([blob], 'rewind.png', { type: 'image/png' })] })) {
+      const file = new File([card.blob], `cinefy_${timeframe}_${aspectRatio}.png`, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({
-          files: [new File([blob], `cinefy_${activeMonth}.png`, { type: 'image/png' })],
-          title: `Cinefy Rewind - ${formatMonthLabel(activeMonth)}`
+          files: [file],
+          title: `Cinefy Rewind - ${timeframeLabel}`
         });
+        triggerFeedback('Shared!');
+      } else if (navigator.clipboard && window.ClipboardItem) {
+        await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': card.blob })]);
+        triggerFeedback('Copied!');
       } else {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `cinefy_${activeMonth}_rewind.png`;
-        link.click();
-        URL.revokeObjectURL(url);
+        await handleDownloadPng();
+        return;
       }
+
+      confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
     } catch (err) {
       console.error(err);
     } finally {
@@ -239,17 +323,102 @@ export default function RewindView({ diary = [], onSelectMovie }) {
             </button>
           </div>
 
+          <div style={{ display: 'inline-flex', background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-sm)', padding: '3px', gap: '2px' }}>
+            {[
+              { id: 'month', label: 'This Month' },
+              { id: '30d', label: 'Last 30 Days' },
+              { id: 'all', label: 'All Time' }
+            ].map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setTimeframe(opt.id)}
+                style={{
+                  background: timeframe === opt.id ? 'var(--accent-ruby)' : 'transparent',
+                  color: timeframe === opt.id ? '#ffffff' : 'var(--text-secondary)',
+                  border: 'none',
+                  borderRadius: '6px',
+                  padding: '6px 10px',
+                  fontSize: '12px',
+                  fontWeight: '700',
+                  cursor: 'pointer'
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'inline-flex', background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-sm)', padding: '3px', gap: '2px' }}>
+            {[
+              { id: 'story', label: '9:16 Story' },
+              { id: 'bento', label: '4:5 Bento' }
+            ].map(fmt => (
+              <button
+                key={fmt.id}
+                type="button"
+                onClick={() => setAspectRatio(fmt.id)}
+                style={{
+                  background: aspectRatio === fmt.id ? 'rgba(255,255,255,0.12)' : 'transparent',
+                  color: aspectRatio === fmt.id ? '#ffffff' : 'var(--text-secondary)',
+                  border: 'none',
+                  borderRadius: '6px',
+                  padding: '6px 10px',
+                  fontSize: '12px',
+                  fontWeight: '700',
+                  cursor: 'pointer'
+                }}
+              >
+                {fmt.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            className="btn-secondary"
+            style={{ height: '44px', padding: '0 16px', fontSize: '13px', gap: '6px' }}
+            onClick={handleDownloadPng}
+            disabled={isExporting || scopedFilms.length === 0}
+          >
+            {exportFeedback === 'Downloaded!' ? <Check size={15} /> : <Download size={15} />}
+            <span>{exportFeedback === 'Downloaded!' ? 'Downloaded!' : 'Download PNG'}</span>
+          </button>
+
           <button
             className="btn-primary"
-            style={{ height: '44px', padding: '0 20px', fontSize: '13.5px' }}
+            style={{ height: '44px', padding: '0 18px', fontSize: '13.5px', gap: '6px' }}
             onClick={handleShareStory}
-            disabled={isExporting || monthFilms.length === 0}
+            disabled={isExporting || scopedFilms.length === 0}
           >
-            <Share2 size={15} />
-            <span>{isExporting ? 'Generating...' : 'Share Story Card'}</span>
+            {exportFeedback && exportFeedback !== 'Downloaded!' ? <Check size={15} /> : <Share2 size={15} />}
+            <span>{isExporting ? 'Generating...' : (exportFeedback && exportFeedback !== 'Downloaded!' ? exportFeedback : 'Share')}</span>
           </button>
         </div>
       </div>
+
+      {previewCard.dataUrl && scopedFilms.length > 0 && (
+        <div style={{
+          marginBottom: '28px',
+          padding: '20px',
+          borderRadius: '14px',
+          background: 'rgba(255,255,255,0.02)',
+          border: '1px solid var(--border-subtle)',
+          display: 'flex',
+          justifyContent: 'center'
+        }}>
+          <img
+            src={previewCard.dataUrl}
+            alt={`Cinefy ${timeframeLabel} ${aspectRatio} preview`}
+            style={{
+              maxHeight: '460px',
+              width: 'auto',
+              borderRadius: '12px',
+              boxShadow: '0 18px 48px rgba(0, 0, 0, 0.55)',
+              border: '1px solid rgba(255,255,255,0.1)'
+            }}
+          />
+        </div>
+      )}
 
       {monthFilms.length === 0 ? (
         <div className="empty-state-card" style={{ padding: '56px 20px' }}>

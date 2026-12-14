@@ -259,8 +259,9 @@ export default function HomeView({
 
   // Fetch Full TMDb Metadata (Synopsis, Director, Genres, Poster, Backdrop) for Spotlight Film
   useEffect(() => {
+    setDailyBackdrop(dailyFilm?.backdrop || dailyFilm?.backdropUrl || null);
+    setSpotlightMeta(null);
     if (!dailyFilm) {
-      setSpotlightMeta(null);
       return;
     }
     const name = dailyFilm.name || dailyFilm.Name || dailyFilm.title;

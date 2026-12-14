@@ -3,6 +3,7 @@ import { TMDB_API_KEY, TMDB_BASE_URL, TMDB_IMAGE_BASE } from '../config';
 
 const CACHE_KEY = 'cinefy_tmdb_cache_v2';
 const personFilmographyCache = new Map();
+const richMovieCache = new Map();
 
 const GENRE_ID_MAP = {
   'Action': 28,
@@ -241,6 +242,77 @@ export async function fetchMovieDetailsById(tmdbId) {
     return result;
   } catch (err) {
     console.error('TMDb ID fetch error:', err);
+    return null;
+  }
+}
+
+export async function fetchRichMovieDetails(tmdbId, region = 'ID') {
+  if (!tmdbId || !TMDB_API_KEY) return null;
+  const cacheKey = `${tmdbId}_${region}`;
+  if (richMovieCache.has(cacheKey)) return richMovieCache.get(cacheKey);
+
+  try {
+    const url = `${TMDB_BASE_URL}/movie/${tmdbId}?api_key=${TMDB_API_KEY}&append_to_response=credits,videos,watch/providers`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = await res.json();
+
+    const crew = data.credits?.crew || [];
+    const directorCrew = crew.filter(c => c.job === 'Director');
+    const director = directorCrew.map(c => c.name).join(', ');
+    const directorId = directorCrew[0]?.id || null;
+
+    const genres = (data.genres || []).map(g => g.name);
+    const cast = (data.credits?.cast || []).slice(0, 6).map(c => ({
+      id: c.id,
+      name: c.name,
+      character: c.character || '',
+      profile_path: c.profile_path || null
+    }));
+
+    const videos = data.videos?.results || [];
+    const ytVideos = videos.filter(v => v.site === 'YouTube' && v.key);
+    const trailer =
+      ytVideos.find(v => v.type === 'Trailer' && v.official) ||
+      ytVideos.find(v => v.type === 'Trailer') ||
+      ytVideos.find(v => v.type === 'Teaser') ||
+      ytVideos[0] ||
+      null;
+    const trailerKey = trailer ? trailer.key : null;
+
+    const providersByRegion = data['watch/providers']?.results || {};
+    const regionData = providersByRegion[region] || providersByRegion.US || {};
+    const mapProviders = (list = []) =>
+      list.map(p => ({
+        id: p.provider_id,
+        name: p.provider_name,
+        logoUrl: p.logo_path ? `${TMDB_IMAGE_BASE}${p.logo_path}` : null
+      }));
+
+    const watchProviders = {
+      region: providersByRegion[region] ? region : (providersByRegion.US ? 'US' : region),
+      link: regionData.link || null,
+      flatrate: mapProviders(regionData.flatrate),
+      rent: mapProviders(regionData.rent),
+      buy: mapProviders(regionData.buy)
+    };
+
+    const result = {
+      runtime: data.runtime || 0,
+      tagline: data.tagline || '',
+      overview: data.overview || '',
+      genres: genres.length > 0 ? genres : ['Cinema'],
+      director,
+      directorId,
+      cast,
+      trailerKey,
+      watchProviders
+    };
+
+    richMovieCache.set(cacheKey, result);
+    return result;
+  } catch (err) {
+    console.error('fetchRichMovieDetails error:', err);
     return null;
   }
 }

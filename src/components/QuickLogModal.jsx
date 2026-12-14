@@ -36,6 +36,7 @@ import {
   searchTMDbMovies, 
   fetchMovieMetadataByName, 
   fetchMovieDetailsById,
+  fetchRichMovieDetails,
   fetchPersonFilmography,
   fetchMoviesByYear,
   fetchMoviesByGenreName,
@@ -514,6 +515,8 @@ export default function QuickLogModal({
   const [query, setQuery] = useState('');
   const [results, setSearchResults] = useState([]);
   const [enrichedData, setEnrichedData] = useState(null);
+  const [richDetails, setRichDetails] = useState(null);
+  const [showTrailer, setShowTrailer] = useState(false);
   const [similarMovies, setSimilarMovies] = useState([]);
 
   // Form State
@@ -619,19 +622,35 @@ export default function QuickLogModal({
   useEffect(() => {
     if (!selectedMovie) {
       setEnrichedData(null);
+      setRichDetails(null);
+      setShowTrailer(false);
       setSimilarMovies([]);
       return;
     }
 
+    setRichDetails(null);
+    setShowTrailer(false);
+
     const title = sanitizeTitle(selectedMovie.title || selectedMovie.name || selectedMovie.Name);
     const year = selectedMovie.year || selectedMovie.Year;
+    const directTmdbId = selectedMovie.tmdbId || selectedMovie.id;
 
     let isMounted = true;
+    if (directTmdbId) {
+      fetchRichMovieDetails(directTmdbId).then(rich => {
+        if (isMounted && rich) setRichDetails(rich);
+      }).catch(() => {});
+    }
+
     fetchMovieMetadataByName(title, year).then(meta => {
       if (isMounted && meta) {
         setEnrichedData(meta);
-        // Fetch recommendations based on tmdbId
-        const tmdbId = meta.tmdbId || selectedMovie.tmdbId || selectedMovie.id;
+        const tmdbId = meta.tmdbId || directTmdbId;
+        if (tmdbId && !directTmdbId) {
+          fetchRichMovieDetails(tmdbId).then(rich => {
+            if (isMounted && rich) setRichDetails(rich);
+          }).catch(() => {});
+        }
         fetchSimilarMovies(tmdbId, title, year).then(sim => {
           if (isMounted) setSimilarMovies(sim || []);
         });
@@ -1336,6 +1355,17 @@ export default function QuickLogModal({
                   zIndex: 10
                 }}>
                   <div className="film-dossier-grid">
+                    {showTrailer && richDetails?.trailerKey && (
+                      <div className="vidy-player-container" style={{ marginBottom: '12px' }}>
+                        <iframe
+                          className="vidy-player-iframe"
+                          src={`https://www.youtube-nocookie.com/embed/${richDetails.trailerKey}?autoplay=1&rel=0`}
+                          title={`${filmTitle} Trailer`}
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                        />
+                      </div>
+                    )}
                     {isPlaying && filmTmdbId && (
                       <div className="vidy-player-container">
                         <iframe
@@ -1444,6 +1474,26 @@ export default function QuickLogModal({
                             <>
                               <Play size={14} fill="currentColor" />
                               <span>Watch Film</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                      {richDetails?.trailerKey && (
+                        <button
+                          type="button"
+                          className={showTrailer ? 'btn-secondary vidy-toggle-btn active' : 'btn-secondary vidy-toggle-btn'}
+                          onClick={() => setShowTrailer((prev) => !prev)}
+                          style={{ marginTop: '6px' }}
+                        >
+                          {showTrailer ? (
+                            <>
+                              <X size={14} />
+                              <span>Close Trailer</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play size={14} fill="currentColor" />
+                              <span>Watch Trailer</span>
                             </>
                           )}
                         </button>
@@ -2018,6 +2068,68 @@ export default function QuickLogModal({
                           </button>
                         </div>
                       )}
+
+                      {/* Where to Stream / Rent */}
+                      {(() => {
+                        const wp = richDetails?.watchProviders;
+                        const providers = [
+                          ...(wp?.flatrate || []),
+                          ...(wp?.rent || []),
+                          ...(wp?.buy || [])
+                        ];
+                        const uniqueProviders = [];
+                        const seenIds = new Set();
+                        for (const p of providers) {
+                          if (p?.logoUrl && !seenIds.has(p.id)) {
+                            seenIds.add(p.id);
+                            uniqueProviders.push(p);
+                          }
+                        }
+                        if (uniqueProviders.length === 0) return null;
+                        return (
+                          <div style={{
+                            marginBottom: '14px',
+                            padding: '10px 12px',
+                            borderRadius: '8px',
+                            background: 'rgba(255, 255, 255, 0.025)',
+                            border: '1px solid var(--border-subtle)'
+                          }}>
+                            <div style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              marginBottom: '8px'
+                            }}>
+                              <span style={{
+                                fontSize: '10.5px',
+                                fontWeight: '700',
+                                letterSpacing: '0.06em',
+                                textTransform: 'uppercase',
+                                color: 'var(--text-muted)'
+                              }}>
+                                Where to Stream / Rent ({wp.region})
+                              </span>
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                              {uniqueProviders.slice(0, 8).map((p) => (
+                                <img
+                                  key={p.id}
+                                  src={p.logoUrl}
+                                  alt={p.name}
+                                  title={p.name}
+                                  style={{
+                                    width: '28px',
+                                    height: '28px',
+                                    borderRadius: '6px',
+                                    objectFit: 'cover',
+                                    border: '1px solid rgba(255,255,255,0.1)'
+                                  }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {/* Rating Selector */}
                       <div>

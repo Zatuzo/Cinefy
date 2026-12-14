@@ -11,11 +11,15 @@ import {
   Check, 
   Sparkles,
   Layers,
-  Film
+  Film,
+  Dice5,
+  X,
+  Clock
 } from 'lucide-react';
 import MovieCard from '../components/MovieCard';
 import PosterImage from '../components/PosterImage';
 import RotationBoard from '../components/RotationBoard';
+import { classifyMovieVibe } from '../services/vibeClassifier';
 
 const QUICK_CHIPS = [
   { id: 'quick_watch', label: 'Quick Watch (< 100m)' },
@@ -56,6 +60,14 @@ export default function WatchlistView({
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(60);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState(null);
+
+  // Tonight's Pick Roulette state
+  const [isRouletteOpen, setIsRouletteOpen] = useState(false);
+  const [rouletteMood, setRouletteMood] = useState('ALL');
+  const [rouletteMaxRuntime, setRouletteMaxRuntime] = useState('ALL');
+  const [rouletteDealKey, setRouletteDealKey] = useState(0);
+  const [dealtMovies, setDealtMovies] = useState([]);
+  const [pickedTonightKey, setPickedTonightKey] = useState(null);
 
   useEffect(() => {
     if (!confirmDeleteKey) return;
@@ -265,6 +277,53 @@ export default function WatchlistView({
     setSortBy('DATE_ADDED_DESC');
   };
 
+  const getFilmKey = (film) => {
+    if (!film) return '';
+    if (film.id !== undefined && film.id !== null) return `id:${film.id}`;
+    return `${(film.name || film.title || film.Name || '').trim().toLowerCase()}::${film.year || film.Year || ''}`;
+  };
+
+  const roulettePool = useMemo(() => {
+    return watchlist.filter((film) => {
+      if (rouletteMood !== 'ALL' && classifyMovieVibe(film) !== rouletteMood) {
+        return false;
+      }
+      if (rouletteMaxRuntime !== 'ALL') {
+        const runtime = parseInt(film.runtime || film.Runtime || film.runtime_minutes, 10);
+        if (!runtime || runtime <= 0 || runtime > rouletteMaxRuntime) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [watchlist, rouletteMood, rouletteMaxRuntime]);
+
+  const dealThreeFromPool = (pool) => {
+    const copy = [...pool];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy.slice(0, 3);
+  };
+
+  const triggerDeal = (pool = roulettePool) => {
+    setDealtMovies(dealThreeFromPool(pool));
+    setPickedTonightKey(null);
+    setRouletteDealKey((k) => k + 1);
+  };
+
+  useEffect(() => {
+    if (isRouletteOpen) {
+      triggerDeal(roulettePool);
+    }
+  }, [isRouletteOpen, roulettePool]);
+
+  const handleBroadenRouletteFilters = () => {
+    setRouletteMood('ALL');
+    setRouletteMaxRuntime('ALL');
+  };
+
   return (
     <div className="watchlist-view-container" style={{ width: '100%' }}>
       <RotationBoard
@@ -284,24 +343,48 @@ export default function WatchlistView({
           </p>
         </div>
 
-        {/* View Mode Toggle (Grid vs Letterboxd Table) */}
-        <div className="view-mode-toggle">
+        {/* Header Controls: Tonight's Pick + View Mode Toggle */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
           <button
-            className={`view-mode-btn ${viewMode === 'grid' ? 'active' : ''}`}
-            onClick={() => setViewMode('grid')}
-            title="Poster Grid View"
+            className="btn-secondary"
+            onClick={() => setIsRouletteOpen(true)}
+            disabled={watchlist.length === 0}
+            title="Deal 3 random films from your watchlist"
+            style={{
+              height: '36px',
+              padding: '0 14px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '7px',
+              fontSize: '13px',
+              fontWeight: '600',
+              background: 'linear-gradient(135deg, rgba(251, 54, 64, 0.18), rgba(168, 85, 247, 0.18))',
+              borderColor: 'rgba(251, 54, 64, 0.45)',
+              color: '#ffffff'
+            }}
           >
-            <LayoutGrid size={15} />
-            <span>Grid</span>
+            <Dice5 size={15} />
+            <span>Tonight&apos;s Pick</span>
           </button>
-          <button
-            className={`view-mode-btn ${viewMode === 'table' ? 'active' : ''}`}
-            onClick={() => setViewMode('table')}
-            title="Compact Table View"
-          >
-            <List size={15} />
-            <span>Table</span>
-          </button>
+
+          <div className="view-mode-toggle">
+            <button
+              className={`view-mode-btn ${viewMode === 'grid' ? 'active' : ''}`}
+              onClick={() => setViewMode('grid')}
+              title="Poster Grid View"
+            >
+              <LayoutGrid size={15} />
+              <span>Grid</span>
+            </button>
+            <button
+              className={`view-mode-btn ${viewMode === 'table' ? 'active' : ''}`}
+              onClick={() => setViewMode('table')}
+              title="Compact Table View"
+            >
+              <List size={15} />
+              <span>Table</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -642,6 +725,324 @@ export default function WatchlistView({
           >
             Load More ({filteredFilms.length - visibleCount} remaining)
           </button>
+        </div>
+      )}
+      {/* Tonight's Pick Watchlist Roulette Modal */}
+      {isRouletteOpen && (
+        <div
+          onClick={() => setIsRouletteOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1000,
+            background: 'rgba(6, 8, 14, 0.78)',
+            backdropFilter: 'blur(12px)',
+            WebkitBackdropFilter: 'blur(12px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px'
+          }}
+        >
+          <style>{`
+            @keyframes rouletteDealIn {
+              from { opacity: 0; transform: translateY(14px) scale(0.97); }
+              to { opacity: 1; transform: translateY(0) scale(1); }
+            }
+          `}</style>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '820px',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              background: 'rgba(15, 18, 28, 0.94)',
+              border: '1px solid rgba(255, 255, 255, 0.12)',
+              borderRadius: '18px',
+              padding: '24px',
+              boxShadow: '0 24px 64px rgba(0, 0, 0, 0.65)'
+            }}
+          >
+            {/* Modal Header */}
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px', marginBottom: '18px' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Dice5 size={20} style={{ color: 'var(--accent-ruby)' }} />
+                  <h2 style={{ fontSize: '20px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
+                    Tonight&apos;s Pick
+                  </h2>
+                </div>
+                <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                  {roulettePool.length} matching {roulettePool.length === 1 ? 'film' : 'films'} in your watchlist
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setIsRouletteOpen(false)}
+                aria-label="Close Tonight's Pick"
+                style={{ padding: '6px 8px', borderRadius: '8px' }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Quick Filters */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginBottom: '20px', padding: '12px 14px', borderRadius: '12px', background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.07)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '11px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-dim)', marginRight: '4px' }}>
+                  Mood
+                </span>
+                {[
+                  { id: 'ALL', label: 'Any' },
+                  { id: 'kinetic', label: 'Kinetic' },
+                  { id: 'uncanny', label: 'Uncanny' },
+                  { id: 'warm', label: 'Warm' }
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setRouletteMood(opt.id)}
+                    style={{
+                      padding: '5px 11px',
+                      borderRadius: '999px',
+                      fontSize: '12px',
+                      fontWeight: '600',
+                      cursor: 'pointer',
+                      border: rouletteMood === opt.id ? '1px solid var(--accent-ruby)' : '1px solid rgba(255, 255, 255, 0.1)',
+                      background: rouletteMood === opt.id ? 'rgba(251, 54, 64, 0.18)' : 'rgba(255, 255, 255, 0.04)',
+                      color: rouletteMood === opt.id ? '#ffffff' : 'var(--text-secondary)'
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '11px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-dim)', marginRight: '4px' }}>
+                  Runtime
+                </span>
+                {[
+                  { id: 'ALL', label: 'Any' },
+                  { id: 100, label: '< 100m' },
+                  { id: 125, label: '< 125m' },
+                  { id: 150, label: '< 150m' }
+                ].map((opt) => (
+                  <button
+                    key={String(opt.id)}
+                    type="button"
+                    onClick={() => setRouletteMaxRuntime(opt.id)}
+                    style={{
+                      padding: '5px 11px',
+                      borderRadius: '999px',
+                      fontSize: '12px',
+                      fontWeight: '600',
+                      cursor: 'pointer',
+                      border: rouletteMaxRuntime === opt.id ? '1px solid var(--accent-cyan)' : '1px solid rgba(255, 255, 255, 0.1)',
+                      background: rouletteMaxRuntime === opt.id ? 'rgba(56, 189, 248, 0.18)' : 'rgba(255, 255, 255, 0.04)',
+                      color: rouletteMaxRuntime === opt.id ? '#ffffff' : 'var(--text-secondary)'
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Dealt Cards or Empty State */}
+            {dealtMovies.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '40px 20px', borderRadius: '14px', background: 'rgba(255, 255, 255, 0.02)', border: '1px dashed rgba(255, 255, 255, 0.12)' }}>
+                <p style={{ color: '#ffffff', fontSize: '15px', fontWeight: '600', marginBottom: '6px' }}>
+                  No watchlist films match these filters.
+                </p>
+                <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginBottom: '16px' }}>
+                  Reset mood and runtime constraints to broaden your pool.
+                </p>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleBroadenRouletteFilters}
+                  style={{ padding: '8px 16px', fontSize: '13px', fontWeight: '600' }}
+                >
+                  Broaden Filters
+                </button>
+              </div>
+            ) : (
+              <>
+                {roulettePool.length < 3 && (rouletteMood !== 'ALL' || rouletteMaxRuntime !== 'ALL') && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '14px', padding: '8px 12px', borderRadius: '10px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)' }}>
+                    <span style={{ fontSize: '12.5px', color: 'var(--accent-gold)' }}>
+                      Only {roulettePool.length} {roulettePool.length === 1 ? 'film matches' : 'films match'} strict filters.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleBroadenRouletteFilters}
+                      style={{ background: 'transparent', border: 'none', color: '#ffffff', fontSize: '12.5px', fontWeight: '700', textDecoration: 'underline', cursor: 'pointer' }}
+                    >
+                      Broaden Filters
+                    </button>
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '16px' }}>
+                  {dealtMovies.map((movie, idx) => {
+                    const fKey = getFilmKey(movie);
+                    const isPicked = pickedTonightKey === fKey;
+                    const title = movie.name || movie.Name || movie.title || 'Film';
+                    const year = movie.year || movie.Year || 'N/A';
+                    const runtime = parseInt(movie.runtime || movie.Runtime || movie.runtime_minutes, 10);
+                    const vibe = classifyMovieVibe(movie);
+                    const posterUrl = movie.poster || movie.Poster || movie.posterUrl || null;
+
+                    return (
+                      <div
+                        key={`${rouletteDealKey}-${fKey}-${idx}`}
+                        style={{
+                          animation: `rouletteDealIn 0.28s ease-out ${idx * 0.06}s both`,
+                          borderRadius: '14px',
+                          padding: '12px',
+                          background: isPicked ? 'rgba(245, 158, 11, 0.12)' : 'rgba(255, 255, 255, 0.04)',
+                          border: isPicked ? '1.5px solid var(--accent-gold)' : '1px solid rgba(255, 255, 255, 0.08)',
+                          boxShadow: isPicked ? '0 0 24px rgba(245, 158, 11, 0.22)' : 'none',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '10px'
+                        }}
+                      >
+                        <div
+                          onClick={() => onSelectMovie && onSelectMovie(movie)}
+                          style={{ position: 'relative', borderRadius: '10px', overflow: 'hidden', aspectRatio: '2 / 3', cursor: 'pointer', background: 'rgba(0,0,0,0.3)' }}
+                        >
+                          <PosterImage src={posterUrl} name={title} year={year} className="poster-img" />
+                          <span
+                            style={{
+                              position: 'absolute',
+                              top: '8px',
+                              left: '8px',
+                              padding: '3px 8px',
+                              borderRadius: '999px',
+                              fontSize: '10.5px',
+                              fontWeight: '700',
+                              textTransform: 'capitalize',
+                              background: 'rgba(10, 12, 20, 0.78)',
+                              color: '#ffffff',
+                              border: '1px solid rgba(255,255,255,0.16)'
+                            }}
+                          >
+                            {vibe}
+                          </span>
+                          {isPicked && (
+                            <span
+                              style={{
+                                position: 'absolute',
+                                top: '8px',
+                                right: '8px',
+                                padding: '3px 8px',
+                                borderRadius: '999px',
+                                fontSize: '10.5px',
+                                fontWeight: '800',
+                                background: 'var(--accent-gold)',
+                                color: '#0b0d14'
+                              }}
+                            >
+                              Tonight&apos;s Pick
+                            </span>
+                          )}
+                        </div>
+
+                        <div>
+                          <div style={{ fontSize: '14.5px', fontWeight: '700', color: '#ffffff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {title}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--text-secondary)', marginTop: '3px' }}>
+                            <span>{year}</span>
+                            {runtime > 0 && (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                                <Clock size={11} />
+                                {runtime}m
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '8px', marginTop: 'auto' }}>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => onSelectMovie && onSelectMovie(movie)}
+                            style={{ flex: 1, padding: '7px 10px', fontSize: '12px', fontWeight: '600' }}
+                          >
+                            Open / Log
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPickedTonightKey(isPicked ? null : fKey)}
+                            style={{
+                              flex: 1,
+                              padding: '7px 10px',
+                              borderRadius: '8px',
+                              fontSize: '12px',
+                              fontWeight: '700',
+                              cursor: 'pointer',
+                              border: isPicked ? '1px solid var(--accent-gold)' : '1px solid rgba(251, 54, 64, 0.45)',
+                              background: isPicked ? 'var(--accent-gold)' : 'rgba(251, 54, 64, 0.18)',
+                              color: isPicked ? '#0b0d14' : '#ffffff',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '4px'
+                            }}
+                          >
+                            {isPicked && <Check size={13} />}
+                            <span>{isPicked ? 'Picked' : 'Pick This Tonight'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {/* Modal Footer */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '20px', paddingTop: '14px', borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleBroadenRouletteFilters}
+                disabled={rouletteMood === 'ALL' && rouletteMaxRuntime === 'ALL'}
+                style={{ fontSize: '12.5px', padding: '7px 12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
+                <RotateCcw size={13} />
+                <span>Reset Filters</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => triggerDeal(roulettePool)}
+                disabled={roulettePool.length === 0}
+                style={{
+                  padding: '9px 18px',
+                  borderRadius: '10px',
+                  fontSize: '13px',
+                  fontWeight: '700',
+                  cursor: roulettePool.length === 0 ? 'not-allowed' : 'pointer',
+                  border: '1px solid rgba(251, 54, 64, 0.5)',
+                  background: 'var(--accent-ruby)',
+                  color: '#ffffff',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  opacity: roulettePool.length === 0 ? 0.5 : 1
+                }}
+              >
+                <Dice5 size={15} />
+                <span>Re-Deal 3</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
