@@ -82,6 +82,24 @@ function formatLogDate(dateStr) {
   }
 }
 
+function normalizeStarRating(raw, fallback = 4.0) {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const r = parseFloat(raw);
+  if (!Number.isFinite(r) || r <= 0) return fallback;
+  return Math.min(5, Math.max(0.5, Math.round((r > 5 ? r / 2 : r) * 2) / 2));
+}
+
+function CastAvatar({ src, name }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+  if (!src || failed) {
+    return <span>{getCastInitials(name)}</span>;
+  }
+  return <img src={src} alt={name} loading="lazy" onError={() => setFailed(true)} />;
+}
+
 function InteractiveStarRating({ rating, hoverRating, setRating, setHoverRating }) {
   const activeRating = hoverRating !== null ? hoverRating : rating;
 
@@ -587,21 +605,21 @@ export default function QuickLogModal({
 
       if (exactMatch) {
         setActiveLogId(exactMatch.id);
-        setRating(exactMatch.rating !== undefined && exactMatch.rating !== null ? parseFloat(exactMatch.rating) : 4.0);
+        setRating(normalizeStarRating(exactMatch.rating, 4.0));
         setReview(exactMatch.review || '');
         setWatchDate(exactMatch.date || exactMatch.Watched_Date || exactMatch.Date || new Date().toISOString().split('T')[0]);
         setIsFavorite(Boolean(exactMatch.isFavorite || exactMatch.liked));
         setIsRewatch(Boolean(exactMatch.rewatch));
       } else if (matched) {
         setActiveLogId(matched.id);
-        setRating(matched.rating !== undefined && matched.rating !== null ? parseFloat(matched.rating) : 4.0);
+        setRating(normalizeStarRating(matched.rating, 4.0));
         setReview(matched.review || '');
         setWatchDate(matched.date || matched.Watched_Date || matched.Date || new Date().toISOString().split('T')[0]);
         setIsFavorite(Boolean(matched.isFavorite || matched.liked));
         setIsRewatch(Boolean(matched.rewatch));
       } else {
         setActiveLogId(null);
-        setRating(selectedMovie.rating ? parseFloat(selectedMovie.rating) : 4.0);
+        setRating(normalizeStarRating(selectedMovie.rating, 4.0));
         setReview('');
         setWatchDate(new Date().toISOString().split('T')[0]);
         setIsFavorite(false);
@@ -717,7 +735,7 @@ export default function QuickLogModal({
   // Switch to Edit a specific screening
   const handleSelectScreeningToEdit = (log) => {
     setActiveLogId(log.id);
-    setRating(log.rating !== undefined && log.rating !== null ? parseFloat(log.rating) : 4.0);
+    setRating(normalizeStarRating(log.rating, 4.0));
     setHoverRating(null);
     setReview(log.review || '');
     setWatchDate(log.date || log.Watched_Date || log.Date || new Date().toISOString().split('T')[0]);
@@ -787,7 +805,7 @@ export default function QuickLogModal({
       date: watchDate,
       monthYear,
       dayOfWeek,
-      rating: rating !== null && rating !== undefined ? parseFloat(rating) : null,
+      rating: rating !== null && rating !== undefined ? normalizeStarRating(rating, null) : null,
       director: enrichedData?.director || selectedMovie.director || selectedMovie.Director || 'Director',
       genre: enrichedData?.genre || selectedMovie.genre || selectedMovie.Genre || 'Cinema',
       overview: enrichedData?.overview || selectedMovie.overview || selectedMovie.Overview || '',
@@ -1829,11 +1847,7 @@ export default function QuickLogModal({
                                     title={characterName ? `${actorName} as ${characterName}` : actorName}
                                   >
                                     <div className="cast-portrait-avatar">
-                                      {profileSrc ? (
-                                        <img src={profileSrc} alt={actorName} loading="lazy" />
-                                      ) : (
-                                        <span>{getCastInitials(actorName)}</span>
-                                      )}
+                                      <CastAvatar src={profileSrc} name={actorName} />
                                     </div>
                                     <span className="cast-portrait-name">{actorName}</span>
                                     {characterName && (
