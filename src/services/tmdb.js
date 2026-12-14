@@ -234,9 +234,6 @@ export async function fetchMovieMetadataByName(name, year) {
   inFlightMetadata.set(cacheKey, promise);
   return promise;
 }
-    return { director: '', genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [] };
-  }
-}
 
 export async function fetchMovieDetailsById(tmdbId) {
   if (!tmdbId || !TMDB_API_KEY) return null;
