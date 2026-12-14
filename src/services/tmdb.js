@@ -246,7 +246,10 @@ export async function fetchMovieDetailsById(tmdbId) {
   }
 }
 
-export async function fetchRichMovieDetails(tmdbId, region = 'ID') {
+export async function fetchRichMovieDetails(
+  tmdbId,
+  region = (typeof localStorage !== 'undefined' ? localStorage.getItem('cinefy_region') : null) || 'ID'
+) {
   if (!tmdbId || !TMDB_API_KEY) return null;
   const cacheKey = `${tmdbId}_${region}`;
   if (richMovieCache.has(cacheKey)) return richMovieCache.get(cacheKey);

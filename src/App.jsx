@@ -9,7 +9,6 @@ import { supabase, isSupabaseConfigured } from './services/supabaseClient';
 import HomeView from './views/HomeView';
 import DiaryView from './views/DiaryView';
 import WatchlistView from './views/WatchlistView';
-import SemanticView from './views/SemanticView';
 import RewindView from './views/RewindView';
 import MixesView from './views/MixesView';
 import AnalyticsView from './views/AnalyticsView';
@@ -21,7 +20,6 @@ const TAB_TITLES = {
   diary: 'Cinefy • Diary',
   watchlist: 'Cinefy • Watchlist',
   mixes: 'Cinefy • Mixes',
-  semantic: 'Cinefy • Semantic',
   analytics: 'Cinefy • Analytics',
   rewind: 'Cinefy • Rewind'
 };
@@ -851,14 +849,6 @@ export default function App() {
                   }
                 }
               }}
-            />
-          )}
-
-          {currentTab === 'semantic' && (
-            <SemanticView
-              diary={diary}
-              watchlist={watchlist}
-              onSelectMovie={handleOpenQuickLog}
             />
           )}
 

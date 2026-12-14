@@ -1,7 +1,7 @@
 // src/views/RewindView.jsx
 import React, { useState, useMemo, useEffect } from 'react';
 import confetti from 'canvas-confetti';
-import { Share2, Download, Check, Film, ChevronLeft, ChevronRight, Calendar, Sparkles, Clock, Star, Flame, Award } from 'lucide-react';
+import { Share2, Download, Check, Film, ChevronLeft, ChevronRight, Calendar, Sparkles, Clock, Star, Flame, Award, X } from 'lucide-react';
 import { calculateCinematicPersona } from '../data/personas';
 import { generateStoryCard } from '../services/storyCard';
 import MovieCard from '../components/MovieCard';
@@ -40,6 +40,7 @@ export default function RewindView({ diary = [], onSelectMovie }) {
   const [previewCard, setPreviewCard] = useState({ blob: null, dataUrl: '' });
   const [isExporting, setIsExporting] = useState(false);
   const [exportFeedback, setExportFeedback] = useState('');
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
 
   // Synchronize selectedMonth if months array changes
   const activeMonth = months.includes(selectedMonth) ? selectedMonth : (months[0] || '2026-08');
@@ -161,11 +162,13 @@ export default function RewindView({ diary = [], onSelectMovie }) {
   }, [scopedFilms]);
 
   useEffect(() => {
+    if (!isShareModalOpen) return undefined;
     let active = true;
     if (scopedFilms.length === 0) {
       setPreviewCard({ blob: null, dataUrl: '' });
-      return;
+      return undefined;
     }
+    setPreviewCard({ blob: null, dataUrl: '' });
     generateStoryCard({
       timeframeLabel,
       monthYear: activeMonth,
@@ -179,7 +182,16 @@ export default function RewindView({ diary = [], onSelectMovie }) {
       if (active && res) setPreviewCard(res);
     }).catch(() => {});
     return () => { active = false; };
-  }, [scopedFilms, scopedStats, timeframeLabel, activeMonth, aspectRatio]);
+  }, [isShareModalOpen, scopedFilms, scopedStats, timeframeLabel, activeMonth, aspectRatio]);
+
+  useEffect(() => {
+    if (!isShareModalOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setIsShareModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isShareModalOpen]);
 
   const triggerFeedback = (msg) => {
     setExportFeedback(msg);
@@ -349,74 +361,157 @@ export default function RewindView({ diary = [], onSelectMovie }) {
             ))}
           </div>
 
-          <div style={{ display: 'inline-flex', background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-sm)', padding: '3px', gap: '2px' }}>
-            {[
-              { id: 'story', label: '9:16 Story' },
-              { id: 'bento', label: '4:5 Bento' }
-            ].map(fmt => (
-              <button
-                key={fmt.id}
-                type="button"
-                onClick={() => setAspectRatio(fmt.id)}
-                style={{
-                  background: aspectRatio === fmt.id ? 'rgba(255,255,255,0.12)' : 'transparent',
-                  color: aspectRatio === fmt.id ? '#ffffff' : 'var(--text-secondary)',
-                  border: 'none',
-                  borderRadius: '6px',
-                  padding: '6px 10px',
-                  fontSize: '12px',
-                  fontWeight: '700',
-                  cursor: 'pointer'
-                }}
-              >
-                {fmt.label}
-              </button>
-            ))}
-          </div>
-
           <button
-            className="btn-secondary"
-            style={{ height: '44px', padding: '0 16px', fontSize: '13px', gap: '6px' }}
-            onClick={handleDownloadPng}
-            disabled={isExporting || scopedFilms.length === 0}
-          >
-            {exportFeedback === 'Downloaded!' ? <Check size={15} /> : <Download size={15} />}
-            <span>{exportFeedback === 'Downloaded!' ? 'Downloaded!' : 'Download PNG'}</span>
-          </button>
-
-          <button
+            type="button"
             className="btn-primary"
             style={{ height: '44px', padding: '0 18px', fontSize: '13.5px', gap: '6px' }}
-            onClick={handleShareStory}
-            disabled={isExporting || scopedFilms.length === 0}
+            onClick={() => setIsShareModalOpen(true)}
+            disabled={scopedFilms.length === 0}
           >
-            {exportFeedback && exportFeedback !== 'Downloaded!' ? <Check size={15} /> : <Share2 size={15} />}
-            <span>{isExporting ? 'Generating...' : (exportFeedback && exportFeedback !== 'Downloaded!' ? exportFeedback : 'Share')}</span>
+            <Share2 size={15} />
+            <span>Share Recap</span>
           </button>
         </div>
       </div>
 
-      {previewCard.dataUrl && scopedFilms.length > 0 && (
-        <div style={{
-          marginBottom: '28px',
-          padding: '20px',
-          borderRadius: '14px',
-          background: 'rgba(255,255,255,0.02)',
-          border: '1px solid var(--border-subtle)',
-          display: 'flex',
-          justifyContent: 'center'
-        }}>
-          <img
-            src={previewCard.dataUrl}
-            alt={`Cinefy ${timeframeLabel} ${aspectRatio} preview`}
+      {isShareModalOpen && (
+        <div
+          onClick={() => setIsShareModalOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1000,
+            background: 'rgba(6, 7, 10, 0.78)',
+            backdropFilter: 'blur(14px)',
+            WebkitBackdropFilter: 'blur(14px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
             style={{
-              maxHeight: '460px',
-              width: 'auto',
-              borderRadius: '12px',
-              boxShadow: '0 18px 48px rgba(0, 0, 0, 0.55)',
-              border: '1px solid rgba(255,255,255,0.1)'
+              width: '100%',
+              maxWidth: '460px',
+              background: 'rgba(18, 20, 26, 0.96)',
+              border: '1px solid rgba(255,255,255,0.12)',
+              borderRadius: '18px',
+              padding: '20px',
+              boxShadow: '0 24px 64px rgba(0,0,0,0.65)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '16px'
             }}
-          />
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff' }}>
+                Share {timeframeLabel} Recap
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsShareModalOpen(false)}
+                aria-label="Close share modal"
+                style={{
+                  background: 'rgba(255,255,255,0.06)',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  borderRadius: '8px',
+                  width: '32px',
+                  height: '32px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--text-secondary)',
+                  cursor: 'pointer'
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <div style={{ display: 'inline-flex', background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-sm)', padding: '3px', gap: '2px' }}>
+                {[
+                  { id: 'story', label: '9:16 Story' },
+                  { id: 'bento', label: '4:5 Bento' }
+                ].map(fmt => (
+                  <button
+                    key={fmt.id}
+                    type="button"
+                    onClick={() => setAspectRatio(fmt.id)}
+                    style={{
+                      background: aspectRatio === fmt.id ? 'rgba(255,255,255,0.12)' : 'transparent',
+                      color: aspectRatio === fmt.id ? '#ffffff' : 'var(--text-secondary)',
+                      border: 'none',
+                      borderRadius: '6px',
+                      padding: '6px 12px',
+                      fontSize: '12px',
+                      fontWeight: '700',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {fmt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{
+              minHeight: '320px',
+              maxHeight: '420px',
+              borderRadius: '12px',
+              background: 'rgba(255,255,255,0.02)',
+              border: '1px solid var(--border-subtle)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '12px'
+            }}>
+              {previewCard.dataUrl ? (
+                <img
+                  src={previewCard.dataUrl}
+                  alt={`Cinefy ${timeframeLabel} ${aspectRatio} preview`}
+                  style={{
+                    maxHeight: '396px',
+                    maxWidth: '100%',
+                    width: 'auto',
+                    borderRadius: '10px',
+                    boxShadow: '0 16px 40px rgba(0, 0, 0, 0.55)',
+                    border: '1px solid rgba(255,255,255,0.1)'
+                  }}
+                />
+              ) : (
+                <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+                  Generating preview...
+                </span>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ flex: 1, height: '42px', padding: '0 16px', fontSize: '13px', gap: '6px' }}
+                onClick={handleDownloadPng}
+                disabled={isExporting || scopedFilms.length === 0}
+              >
+                {exportFeedback === 'Downloaded!' ? <Check size={15} /> : <Download size={15} />}
+                <span>{exportFeedback === 'Downloaded!' ? 'Downloaded!' : 'Download PNG'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ flex: 1, height: '42px', padding: '0 18px', fontSize: '13.5px', gap: '6px' }}
+                onClick={handleShareStory}
+                disabled={isExporting || scopedFilms.length === 0}
+              >
+                {exportFeedback && exportFeedback !== 'Downloaded!' ? <Check size={15} /> : <Share2 size={15} />}
+                <span>{isExporting ? 'Generating...' : (exportFeedback && exportFeedback !== 'Downloaded!' ? exportFeedback : 'Share')}</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

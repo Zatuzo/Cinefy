@@ -91,7 +91,17 @@ function toW780Backdrop(urlOrPath) {
   return `https://image.tmdb.org/t/p/w780${urlOrPath.startsWith('/') ? '' : '/'}${urlOrPath}`;
 }
 
-function RailExpandCard({ movie, onSelect, progressPct = null }) {
+function formatMinutesCompact(mins) {
+  const m = Math.max(0, Math.floor(mins));
+  if (m >= 60) {
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
+  }
+  return `${m}m`;
+}
+
+function RailExpandCard({ movie, onSelect, progressPct = null, progressLabel = null }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [meta, setMeta] = useState(null);
   const hoverTimerRef = useRef(null);
@@ -235,6 +245,20 @@ function RailExpandCard({ movie, onSelect, progressPct = null }) {
         </div>
       </div>
       <div className="rail-expand-caption">{title}</div>
+      {progressLabel && (
+        <div
+          style={{
+            marginTop: '2px',
+            fontSize: '11px',
+            color: 'var(--text-muted)',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
+          }}
+        >
+          {progressLabel}
+        </div>
+      )}
     </div>
   );
 }
@@ -801,9 +825,18 @@ export default function HomeView({
 
           <ScrollableRail>
             {continueWatchingItems.map((item) => {
-              const pct = item.durationSeconds > 0
-                ? Math.min(100, Math.max(4, Math.round((item.progressSeconds / item.durationSeconds) * 100)))
-                : 15;
+              const hasProgress = item.progressSeconds > 0 && item.durationSeconds > 0;
+              const pct = hasProgress
+                ? Math.min(100, Math.max(0, Math.round((item.progressSeconds / item.durationSeconds) * 100)))
+                : 0;
+              const pausedMins = Math.floor((item.progressSeconds || 0) / 60);
+              const totalMins = Math.floor((item.durationSeconds || 0) / 60);
+              const leftMins = totalMins > pausedMins ? totalMins - pausedMins : 0;
+              const progressLabel = pausedMins > 0
+                ? (leftMins > 0
+                    ? `Paused at ${formatMinutesCompact(pausedMins)} • ${formatMinutesCompact(leftMins)} left`
+                    : `Paused at ${formatMinutesCompact(pausedMins)}`)
+                : null;
 
               return (
                 <RailExpandCard
@@ -814,6 +847,7 @@ export default function HomeView({
                     name: item.title
                   }}
                   progressPct={pct}
+                  progressLabel={progressLabel}
                   onSelect={onSelectMovie}
                 />
               );
@@ -887,7 +921,7 @@ export default function HomeView({
 
           <ScrollableRail>
             {topRatedFilms.map(film => (
-              <MovieCard
+              <RailExpandCard
                 key={film.id || film.name}
                 movie={film}
                 onSelect={onSelectMovie}

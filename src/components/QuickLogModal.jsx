@@ -534,6 +534,8 @@ export default function QuickLogModal({
   const [isReviewOpen, setIsReviewOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [savedSeconds, setSavedSeconds] = useState(0);
+  const [isEditingProgress, setIsEditingProgress] = useState(false);
+  const [progressInput, setProgressInput] = useState('');
   const autoOpenedReviewRef = useRef(false);
   const lastCwDispatchRef = useRef(0);
   const hasPendingCwSyncRef = useRef(false);
@@ -956,6 +958,8 @@ export default function QuickLogModal({
       }
     }
     setSavedSeconds(Math.max(0, Math.floor(initialSec)));
+    setIsEditingProgress(false);
+    setProgressInput(initialSec > 0 ? String(Math.floor(initialSec / 60)) : '');
     setIsPlaying(Boolean(selectedMovie.autoPlay));
   }, [selectedMovie, filmTmdbId]);
 
@@ -1460,23 +1464,135 @@ export default function QuickLogModal({
                       </div>
 
                       {filmTmdbId && (
-                        <button
-                          type="button"
-                          className={isPlaying ? 'btn-secondary vidy-toggle-btn active' : 'btn-primary vidy-toggle-btn'}
-                          onClick={() => setIsPlaying((prev) => !prev)}
-                        >
-                          {isPlaying ? (
-                            <>
-                              <X size={14} />
-                              <span>Close Player</span>
-                            </>
-                          ) : (
-                            <>
-                              <Play size={14} fill="currentColor" />
-                              <span>Watch Film</span>
-                            </>
+                        <>
+                          <button
+                            type="button"
+                            className={isPlaying ? 'btn-secondary vidy-toggle-btn active' : 'btn-primary vidy-toggle-btn'}
+                            onClick={() => setIsPlaying((prev) => !prev)}
+                          >
+                            {isPlaying ? (
+                              <>
+                                <X size={14} />
+                                <span>Close Player</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play size={14} fill="currentColor" />
+                                <span>Watch Film</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            className="btn-secondary vidy-toggle-btn"
+                            onClick={() => {
+                              setProgressInput(savedSeconds > 0 ? String(Math.floor(savedSeconds / 60)) : '');
+                              setIsEditingProgress((prev) => !prev);
+                            }}
+                            style={{ marginTop: '6px', fontSize: '12px' }}
+                          >
+                            <span>
+                              {savedSeconds > 0
+                                ? `Update Progress (${Math.floor(savedSeconds / 60)}m)`
+                                : 'Update Progress'}
+                            </span>
+                          </button>
+
+                          {isEditingProgress && (
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                const raw = progressInput.trim();
+                                if (!raw) return;
+                                let mins = NaN;
+                                if (raw.includes(':')) {
+                                  const [hStr, mStr] = raw.split(':');
+                                  const h = Number(hStr);
+                                  const m = Number(mStr);
+                                  if (Number.isFinite(h) && Number.isFinite(m) && h >= 0 && m >= 0) {
+                                    mins = h * 60 + m;
+                                  }
+                                } else {
+                                  const m = Number(raw);
+                                  if (Number.isFinite(m) && m >= 0) mins = m;
+                                }
+                                if (!Number.isFinite(mins)) return;
+
+                                const nextSeconds = Math.max(0, Math.floor(mins * 60));
+                                let posterPath = selectedMovie?.poster_path || null;
+                                if (!posterPath && typeof filmPoster === 'string' && filmPoster.includes('/t/p/')) {
+                                  const idx = filmPoster.indexOf('/t/p/');
+                                  const rest = filmPoster.slice(idx + 5);
+                                  const slashIdx = rest.indexOf('/');
+                                  if (slashIdx !== -1) posterPath = rest.slice(slashIdx);
+                                }
+
+                                try {
+                                  const existing = JSON.parse(localStorage.getItem('cinefy_continue_watching') || '[]');
+                                  const prevItem = Array.isArray(existing)
+                                    ? existing.find((item) => Number(item.id) === Number(filmTmdbId))
+                                    : null;
+                                  const runtimeMins = Number(filmRuntime) || 0;
+                                  const durationSeconds = runtimeMins > 0
+                                    ? Math.floor(runtimeMins * 60)
+                                    : Number(prevItem?.durationSeconds || 0);
+                                  const list = Array.isArray(existing)
+                                    ? existing.filter((item) => Number(item.id) !== Number(filmTmdbId))
+                                    : [];
+                                  list.unshift({
+                                    id: filmTmdbId,
+                                    title: filmTitle || 'Untitled',
+                                    poster_path: posterPath,
+                                    poster: filmPoster || null,
+                                    release_date: filmYear ? `${filmYear}-01-01` : (selectedMovie?.release_date || ''),
+                                    progressSeconds: nextSeconds,
+                                    durationSeconds,
+                                    updatedAt: new Date().toISOString()
+                                  });
+                                  localStorage.setItem('cinefy_continue_watching', JSON.stringify(list.slice(0, 20)));
+                                  setSavedSeconds(nextSeconds);
+                                  setIsEditingProgress(false);
+                                  window.dispatchEvent(new CustomEvent('cinefy:continue-watching-updated', {
+                                    detail: { tmdbId: filmTmdbId }
+                                  }));
+                                } catch {
+                                  // ignore storage errors
+                                }
+                              }}
+                              style={{
+                                display: 'flex',
+                                gap: '6px',
+                                marginTop: '6px'
+                              }}
+                            >
+                              <input
+                                type="text"
+                                value={progressInput}
+                                onChange={(e) => setProgressInput(e.target.value)}
+                                placeholder="48 or 1:15"
+                                aria-label="Paused timestamp in minutes or HH:MM"
+                                style={{
+                                  flex: 1,
+                                  minWidth: 0,
+                                  padding: '6px 8px',
+                                  borderRadius: '6px',
+                                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                                  background: 'rgba(255, 255, 255, 0.05)',
+                                  color: 'var(--text-primary)',
+                                  fontSize: '12px'
+                                }}
+                              />
+                              <button
+                                type="submit"
+                                className="btn-primary"
+                                style={{ padding: '6px 10px', fontSize: '12px' }}
+                              >
+                                Save
+                              </button>
+                            </form>
                           )}
-                        </button>
+                        </>
                       )}
                       {richDetails?.trailerKey && (
                         <button

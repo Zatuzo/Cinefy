@@ -4,7 +4,7 @@ import { buildCinemaMixes, populateMixDiscoveries } from '../services/mixEngine'
 import { classifyMovieVibe } from '../services/vibeClassifier';
 import MovieCard from '../components/MovieCard';
 import PosterImage from '../components/PosterImage';
-import { Disc3, Sparkles, Dices, Hash, Check, Film, Clock } from 'lucide-react';
+import { Disc3, Sparkles, Dices, Hash, Check, Film, Clock, X } from 'lucide-react';
 
 const MIX_GRADIENTS = [
   'linear-gradient(90deg, #FB3640, #ff5e66)',
@@ -141,15 +141,21 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
   useEffect(() => {
     const baseMixes = buildCinemaMixes(diary, watchlist, 6);
     setMixes(baseMixes);
-    if (!selectedMixId && baseMixes.length > 0) {
-      setSelectedMixId(baseMixes[0].id);
-    }
 
     // Populate unwatched discoveries from TMDb
     populateMixDiscoveries(baseMixes, diary).then(enriched => {
       setMixes(enriched);
     });
   }, [diary, watchlist]);
+
+  useEffect(() => {
+    if (!selectedMixId) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setSelectedMixId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedMixId]);
 
   const handleShuffleCurrentMix = () => {
     setMixes(prev => prev.map(m => {
@@ -290,7 +296,7 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
     );
   }
 
-  const currentMix = mixes.find(m => m.id === selectedMixId) || mixes[0];
+  const currentMix = mixes.find(m => m.id === selectedMixId) || null;
 
   return (
     <div>
@@ -358,94 +364,161 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
         </div>
       </div>
 
-      {/* 3. Active Mix Header & Poster Grid */}
+      {/* 3. Selected Mix Card-Scatter Popup Modal */}
       {currentMix && (
-        <div>
-          {/* Active Mix Header Banner */}
-          <div style={{
-            background: 'linear-gradient(135deg, rgba(251, 54, 64, 0.08) 0%, #101520 60%)',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 'var(--radius-lg)',
-            padding: '24px',
-            marginBottom: '28px',
+        <div
+          onClick={() => setSelectedMixId(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1000,
+            background: 'rgba(6, 7, 10, 0.76)',
+            backdropFilter: 'blur(16px)',
+            WebkitBackdropFilter: 'blur(16px)',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '16px'
-          }}>
-            <div>
-              <div style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                color: 'var(--accent-ruby)',
-                fontSize: '11px',
-                fontWeight: '800',
-                letterSpacing: '0.08em',
-                textTransform: 'uppercase',
-                marginBottom: '4px'
-              }}>
-                <Sparkles size={13} />
-                <span>Selected Cinema Mix</span>
-              </div>
-              <h2 style={{ fontSize: '24px', fontWeight: '900', color: '#ffffff', letterSpacing: '-0.02em', marginBottom: '6px' }}>
-                {currentMix.title}
-              </h2>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '13.5px', maxWidth: '640px', lineHeight: '1.5' }}>
-                {currentMix.description}
-              </p>
+            justifyContent: 'center',
+            padding: '24px'
+          }}
+        >
+          <style>{`
+            @keyframes mixCardScatter {
+              from {
+                opacity: 0;
+                transform: translateY(26px) scale(0.84) rotate(var(--scatter-rot, -3deg));
+              }
+              to {
+                opacity: 1;
+                transform: translateY(0) scale(1) rotate(0deg);
+              }
+            }
+          `}</style>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '980px',
+              maxHeight: '86vh',
+              overflowY: 'auto',
+              background: 'rgba(18, 20, 26, 0.92)',
+              border: '1px solid rgba(255, 255, 255, 0.12)',
+              borderRadius: '20px',
+              padding: '28px',
+              boxShadow: '0 28px 72px rgba(0, 0, 0, 0.7)'
+            }}
+          >
+            <div style={{
+              paddingBottom: '20px',
+              borderBottom: '1px solid var(--border-subtle)',
+              marginBottom: '24px',
+              display: 'flex',
+              alignItems: 'flex-start',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '16px'
+            }}>
+              <div>
+                <div style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  color: 'var(--accent-ruby)',
+                  fontSize: '11px',
+                  fontWeight: '800',
+                  letterSpacing: '0.08em',
+                  textTransform: 'uppercase',
+                  marginBottom: '4px'
+                }}>
+                  <Sparkles size={13} />
+                  <span>Selected Cinema Mix</span>
+                </div>
+                <h2 style={{ fontSize: '24px', fontWeight: '900', color: '#ffffff', letterSpacing: '-0.02em', marginBottom: '6px' }}>
+                  {currentMix.title}
+                </h2>
+                <p style={{ color: 'var(--text-secondary)', fontSize: '13.5px', maxWidth: '640px', lineHeight: '1.5' }}>
+                  {currentMix.description}
+                </p>
 
-              {/* Vibe Tags */}
-              <div style={{ display: 'flex', gap: '6px', marginTop: '12px', flexWrap: 'wrap' }}>
-                {(currentMix.tags || [currentMix.genre, currentMix.vibeLabel]).filter(Boolean).map((t, idx) => (
-                  <span
-                    key={idx}
-                    style={{
-                      background: 'rgba(255, 255, 255, 0.05)',
-                      border: '1px solid var(--border-subtle)',
-                      padding: '3px 9px',
-                      borderRadius: 'var(--radius-xs)',
-                      fontSize: '11px',
-                      fontWeight: '700',
-                      color: 'var(--text-secondary)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px'
-                    }}
-                  >
-                    <Hash size={10} style={{ color: 'var(--accent-ruby)' }} />
-                    {t}
-                  </span>
-                ))}
+                {/* Vibe Tags */}
+                <div style={{ display: 'flex', gap: '6px', marginTop: '12px', flexWrap: 'wrap' }}>
+                  {(currentMix.tags || [currentMix.genre, currentMix.vibeLabel]).filter(Boolean).map((t, idx) => (
+                    <span
+                      key={idx}
+                      style={{
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        border: '1px solid var(--border-subtle)',
+                        padding: '3px 9px',
+                        borderRadius: 'var(--radius-xs)',
+                        fontSize: '11px',
+                        fontWeight: '700',
+                        color: 'var(--text-secondary)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px'
+                      }}
+                    >
+                      <Hash size={10} style={{ color: 'var(--accent-ruby)' }} />
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleShuffleCurrentMix}
+                  style={{ height: '40px', padding: '0 16px', gap: '8px' }}
+                >
+                  <Dices size={16} />
+                  <span>Shuffle Playlist</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedMixId(null)}
+                  aria-label="Close mix modal"
+                  style={{
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                    borderRadius: '10px',
+                    width: '40px',
+                    height: '40px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <X size={18} />
+                </button>
               </div>
             </div>
 
-            {/* Shuffle Action */}
-            <button
-              className="btn-secondary"
-              onClick={handleShuffleCurrentMix}
-              style={{ height: '42px', padding: '0 18px', gap: '8px' }}
-            >
-              <Dices size={16} />
-              <span>Shuffle Playlist</span>
-            </button>
-          </div>
-
-          {/* Active Mix Movie Cards Grid */}
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
-            gap: '18px'
-          }}>
-            {currentMix.films.map((film, fIdx) => (
-              <MovieCard
-                key={film.id || `${film.name}-${fIdx}`}
-                movie={film}
-                onSelect={onSelectMovie}
-                badge={film.source === 'tmdb_discovery' ? '✨ New Gem' : null}
-              />
-            ))}
+            {/* Active Mix Movie Cards Grid with Staggered Scatter Entrance */}
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
+              gap: '18px'
+            }}>
+              {currentMix.films.map((film, fIdx) => (
+                <div
+                  key={`${currentMix.id}-${film.id || film.name || fIdx}`}
+                  style={{
+                    '--scatter-rot': `${((fIdx % 5) - 2) * 2.5}deg`,
+                    animation: 'mixCardScatter 0.42s cubic-bezier(0.22, 1, 0.36, 1) backwards',
+                    animationDelay: `${Math.min(fIdx * 45, 360)}ms`
+                  }}
+                >
+                  <MovieCard
+                    movie={film}
+                    onSelect={onSelectMovie}
+                    badge={film.source === 'tmdb_discovery' ? '✨ New Gem' : null}
+                  />
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

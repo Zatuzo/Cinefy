@@ -51,6 +51,17 @@ export default function CinefyNavbar({
   const [authStatus, setAuthStatus] = useState('');
   const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [watchRegion, setWatchRegion] = useState(() => {
+    try {
+      return localStorage.getItem('cinefy_region') || 'ID';
+    } catch {
+      return 'ID';
+    }
+  });
+
+  useEffect(() => {
+    if (!isProfileOpen) setConfirmClear(false);
+  }, [isProfileOpen]);
 
   useEffect(() => {
     if (!confirmClear) return;
@@ -127,7 +138,6 @@ export default function CinefyNavbar({
     { id: 'diary', label: 'Diary', icon: Calendar },
     { id: 'watchlist', label: 'Watchlist', icon: Bookmark },
     { id: 'mixes', label: 'Mixes', icon: Disc3 },
-    { id: 'semantic', label: 'Vibe', icon: Compass },
     { id: 'analytics', label: 'Analytics', icon: BarChart2 },
     { id: 'rewind', label: 'Rewind', icon: Sparkles }
   ];
@@ -246,6 +256,39 @@ export default function CinefyNavbar({
                     )}
                   </div>
                 </div>
+                <div style={{ padding: '4px 8px 6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <span
+                    style={{
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      color: 'var(--text-primary)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {user?.user_metadata?.full_name || user?.email || 'Local Library'}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '10px',
+                      fontWeight: 600,
+                      padding: '2px 6px',
+                      borderRadius: '999px',
+                      flexShrink: 0,
+                      background: user ? 'rgba(74, 222, 128, 0.14)' : 'rgba(255, 255, 255, 0.08)',
+                      color: user ? '#4ade80' : 'var(--text-muted)',
+                      border: `1px solid ${user ? 'rgba(74, 222, 128, 0.28)' : 'rgba(255, 255, 255, 0.12)'}`
+                    }}
+                  >
+                    {user ? 'Cloud Synced' : 'Local Only'}
+                  </span>
+                </div>
+                <div style={{ padding: '0 8px 6px', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--text-muted)' }}>
+                  <span>Logged <strong style={{ color: 'var(--text-primary)' }}>{totalFilms}</strong></span>
+                  <span>·</span>
+                  <span>Watchlist <strong style={{ color: 'var(--text-primary)' }}>{watchlistCount}</strong></span>
+                </div>
                 <div className="cf-menu-divider" />
                 {!user ? (
                   <>
@@ -360,28 +403,44 @@ export default function CinefyNavbar({
                     <div className="cf-menu-divider" />
                   </>
                 )}
-                <div className="cf-profile-stat">
-                  <span>Logged Films</span>
-                  <span className="cf-stat-badge">{totalFilms}</span>
-                </div>
-                <div className="cf-profile-stat">
-                  <span>Watchlist Queue</span>
-                  <span className="cf-stat-badge">{watchlistCount}</span>
+                <div style={{ padding: '4px 8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Watch Region</span>
+                  <div style={{ display: 'flex', gap: '3px' }}>
+                    {['ID', 'US', 'UK', 'JP'].map((code) => {
+                      const active = watchRegion === code;
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => {
+                            setWatchRegion(code);
+                            try {
+                              localStorage.setItem('cinefy_region', code);
+                            } catch {
+                              // ignore storage errors
+                            }
+                          }}
+                          style={{
+                            padding: '2px 6px',
+                            borderRadius: '999px',
+                            border: `1px solid ${active ? 'rgba(225, 29, 72, 0.5)' : 'rgba(255, 255, 255, 0.12)'}`,
+                            background: active ? 'rgba(225, 29, 72, 0.2)' : 'rgba(255, 255, 255, 0.05)',
+                            color: active ? '#fff' : 'var(--text-muted)',
+                            fontSize: '10px',
+                            fontWeight: 600,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {code}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div className="cf-menu-divider" />
-                <button className="cf-menu-btn" onClick={() => { setTab('diary'); setIsProfileOpen(false); }}>
-                  <Calendar size={14} style={{ color: 'var(--accent-ruby)' }} />
-                  <span>Chronological Diary</span>
-                </button>
-                <button className="cf-menu-btn" onClick={() => { setTab('rewind'); setIsProfileOpen(false); }}>
-                  <Sparkles size={14} style={{ color: 'var(--accent-ruby)' }} />
-                  <span>Monthly Rewinds</span>
-                </button>
-                <button className="cf-menu-btn" onClick={() => { setTab('analytics'); setIsProfileOpen(false); }}>
-                  <BarChart2 size={14} style={{ color: '#f59e0b' }} />
-                  <span>Viewing Analytics</span>
-                </button>
-                <div className="cf-menu-divider" />
+                <div style={{ padding: '2px 8px 4px', fontSize: '10px', fontWeight: 700, letterSpacing: '0.08em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                  DATA
+                </div>
                 <button className="cf-menu-btn" onClick={() => { onOpenUpload(); setIsProfileOpen(false); }}>
                   <Settings size={14} style={{ color: 'var(--accent-ruby)' }} />
                   <span>Import Letterboxd Data</span>
@@ -392,7 +451,7 @@ export default function CinefyNavbar({
                     <span>Export Backup (JSON)</span>
                   </button>
                 )}
-                {onLoadDemoProfile && libraryMode !== 'demo' && (
+                {onLoadDemoProfile && !user && totalFilms === 0 && libraryMode !== 'demo' && (
                   <button className="cf-menu-btn" onClick={() => { onLoadDemoProfile(); setIsProfileOpen(false); }}>
                     <Sparkles size={14} style={{ color: '#38bdf8' }} />
                     <span>Load Demo Profile</span>
