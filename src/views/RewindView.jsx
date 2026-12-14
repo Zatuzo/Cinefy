@@ -31,6 +31,533 @@ const normalizeRating = (raw) => {
   return Math.min(5, Math.max(0, scaled));
 };
 
+function getFilmDateStr(film) {
+  const d = film.date || film.Watched_Date || film.Date;
+  if (d && typeof d === 'string' && d.length >= 10) return d.slice(0, 10);
+  return null;
+}
+
+function getFilmYear(film) {
+  const y = parseInt(film.year || film.Year, 10);
+  return Number.isFinite(y) && y > 1880 && y <= 2035 ? y : null;
+}
+
+function computeVibeBreakdown(films) {
+  if (!films || films.length === 0) return { warm: 34, noir: 33, neon: 33 };
+  let warm = 0;
+  let noir = 0;
+  let neon = 0;
+
+  films.forEach((f) => {
+    const g = (f.genre || f.Genre || '').toLowerCase();
+    if (/(crime|thriller|mystery|horror|noir|war|western)/.test(g)) {
+      noir += 1;
+    } else if (/(sci-fi|science fiction|action|fantasy|music|documentary)/.test(g)) {
+      neon += 1;
+    } else {
+      warm += 1;
+    }
+  });
+
+  const total = warm + noir + neon || 1;
+  const warmPct = Math.round((warm / total) * 100);
+  const noirPct = Math.round((noir / total) * 100);
+  const neonPct = Math.max(0, 100 - warmPct - noirPct);
+  return { warm: warmPct, noir: noirPct, neon: neonPct };
+}
+
+function computeAuteurAndEra(films) {
+  const dirCounts = {};
+  const years = [];
+
+  films.forEach((f) => {
+    const dir = f.director || f.Director;
+    if (dir && dir !== 'Unknown Director' && dir !== 'Auteur' && dir !== 'Unknown') {
+      dir.split(',').map(d => d.trim()).forEach((d) => {
+        if (d && d !== 'Auteur') dirCounts[d] = (dirCounts[d] || 0) + 1;
+      });
+    }
+    const y = getFilmYear(f);
+    if (y) years.push(y);
+  });
+
+  const sortedDirs = Object.entries(dirCounts).sort((a, b) => b[1] - a[1]);
+  const topDirector = sortedDirs[0]?.[0] || 'Various Auteurs';
+  const topDirectorCount = sortedDirs[0]?.[1] || 0;
+  const distinctDirectors = sortedDirs.length;
+
+  const oldestYear = years.length ? Math.min(...years) : null;
+  const newestYear = years.length ? Math.max(...years) : null;
+  const eraSpan = oldestYear && newestYear ? newestYear - oldestYear : 0;
+
+  return {
+    topDirector,
+    topDirectorCount,
+    distinctDirectors,
+    oldestYear,
+    newestYear,
+    eraSpan,
+    eraLabel: oldestYear && newestYear ? (oldestYear === newestYear ? `${oldestYear}` : `${oldestYear} – ${newestYear}`) : 'N/A'
+  };
+}
+
+function deriveTastePersona(films, avgRating, auteurInfo) {
+  const total = films.length;
+  const rewatchCount = films.filter(f => f.rewatch === true || f.Rewatch === 'Yes' || f.rewatch === 'Yes').length;
+  const rewatchRatio = total > 0 ? rewatchCount / total : 0;
+
+  if (rewatchRatio >= 0.25) {
+    return {
+      title: 'Comfort Rewatcher',
+      subtitle: `${Math.round(rewatchRatio * 100)}% of screenings were beloved revisits`
+    };
+  }
+  if (auteurInfo.eraSpan >= 30) {
+    return {
+      title: 'Time-Traveling Cinephile',
+      subtitle: `Spanning ${auteurInfo.eraSpan} years of cinema (${auteurInfo.eraLabel})`
+    };
+  }
+  if (avgRating !== null && avgRating >= 4.3) {
+    return {
+      title: 'Five-Star Maximalist',
+      subtitle: `Averaging ★ ${avgRating.toFixed(2)} across ${total} screenings`
+    };
+  }
+  if (auteurInfo.distinctDirectors >= 3 && total >= 8) {
+    return {
+      title: 'Auteur Explorer',
+      subtitle: `${auteurInfo.distinctDirectors} distinct directors across ${total} films`
+    };
+  }
+  return {
+    title: 'Midnight Frame Chaser',
+    subtitle: `${total} curated screenings · ${auteurInfo.topDirector} leading`
+  };
+}
+
+function computeStreakAndBinge(films) {
+  const dateCounts = {};
+  films.forEach((f) => {
+    const ds = getFilmDateStr(f);
+    if (ds) dateCounts[ds] = (dateCounts[ds] || 0) + 1;
+  });
+
+  const sortedDates = Object.keys(dateCounts).sort();
+  let longestStreak = sortedDates.length > 0 ? 1 : 0;
+  let currentStreak = sortedDates.length > 0 ? 1 : 0;
+
+  for (let i = 1; i < sortedDates.length; i++) {
+    const prev = new Date(`${sortedDates[i - 1]}T00:00:00Z`).getTime();
+    const curr = new Date(`${sortedDates[i]}T00:00:00Z`).getTime();
+    const diffDays = Math.round((curr - prev) / (24 * 60 * 60 * 1000));
+    if (diffDays === 1) {
+      currentStreak += 1;
+      if (currentStreak > longestStreak) longestStreak = currentStreak;
+    } else {
+      currentStreak = 1;
+    }
+  }
+
+  const biggestBinge = Object.values(dateCounts).length ? Math.max(...Object.values(dateCounts)) : 0;
+  return { dateCounts, longestStreak, biggestBinge };
+}
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function truncateText(ctx, text, maxWidth) {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let t = text;
+  while (t.length > 1 && ctx.measureText(`${t}…`).width > maxWidth) {
+    t = t.slice(0, -1);
+  }
+  return `${t}…`;
+}
+
+async function generateRewindStoryCard({
+  timeframeLabel,
+  monthYear,
+  isWrapped2026,
+  totalFilms,
+  totalHours,
+  avgRating,
+  topFilms,
+  films
+}) {
+  const W = 1080;
+  const H = 1920;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  // Background
+  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+  bgGrad.addColorStop(0, '#0a0d14');
+  bgGrad.addColorStop(0.5, '#10141f');
+  bgGrad.addColorStop(1, '#080a0f');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle ruby & gold glows
+  const rubyGlow = ctx.createRadialGradient(180, 220, 20, 180, 220, 520);
+  rubyGlow.addColorStop(0, 'rgba(251, 54, 64, 0.20)');
+  rubyGlow.addColorStop(1, 'rgba(251, 54, 64, 0)');
+  ctx.fillStyle = rubyGlow;
+  ctx.fillRect(0, 0, W, H);
+
+  const goldGlow = ctx.createRadialGradient(900, 1450, 20, 900, 1450, 520);
+  goldGlow.addColorStop(0, 'rgba(245, 196, 81, 0.14)');
+  goldGlow.addColorStop(1, 'rgba(245, 196, 81, 0)');
+  ctx.fillStyle = goldGlow;
+  ctx.fillRect(0, 0, W, H);
+
+  const padX = 72;
+  const contentW = W - padX * 2;
+  let y = 84;
+
+  // Brand Header
+  ctx.fillStyle = '#fb3640';
+  ctx.font = '800 24px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText('CINEFY REWIND', padX, y);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.font = '700 22px Inter, system-ui, -apple-system, sans-serif';
+  const badgeText = isWrapped2026 ? '2026 WRAPPED' : timeframeLabel.toUpperCase();
+  const badgeW = ctx.measureText(badgeText).width;
+  ctx.fillText(badgeText, W - padX - badgeW, y);
+
+  y += 66;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 58px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText(isWrapped2026 ? '2026 Year in Film' : timeframeLabel, padX, y);
+
+  // KPI Row (3 cards)
+  y += 44;
+  const kpiGap = 18;
+  const kpiW = (contentW - kpiGap * 2) / 3;
+  const kpiH = 132;
+  const kpis = [
+    { label: 'FILMS', value: `${totalFilms}`, color: '#fb3640' },
+    { label: 'HOURS', value: `${totalHours.toFixed(1)}`, color: '#ffffff' },
+    { label: 'AVG RATING', value: avgRating ? `★ ${avgRating.toFixed(2)}` : 'N/A', color: '#f5c451' }
+  ];
+
+  kpis.forEach((kpi, idx) => {
+    const kx = padX + idx * (kpiW + kpiGap);
+    roundRectPath(ctx, kx, y, kpiW, kpiH, 20);
+    ctx.fillStyle = 'rgba(255,255,255,0.04)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.font = '700 20px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(kpi.label, kx + 24, y + 44);
+
+    ctx.fillStyle = kpi.color;
+    ctx.font = '900 44px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(kpi.value, kx + 24, y + 102);
+  });
+
+  // Top Films Section (self-contained typographic cards, zero CORS)
+  y += kpiH + 42;
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.font = '800 20px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText('TOP SCREENINGS', padX, y);
+  y += 20;
+
+  const displayTop = (topFilms || []).slice(0, 4);
+  const rowH = 74;
+  const rowGap = 12;
+  displayTop.forEach((film, idx) => {
+    const ry = y + idx * (rowH + rowGap);
+    roundRectPath(ctx, padX, ry, contentW, rowH, 16);
+    ctx.fillStyle = 'rgba(255,255,255,0.035)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = idx === 0 ? '#f5c451' : 'rgba(255,255,255,0.45)';
+    ctx.font = '900 26px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(`0${idx + 1}`, padX + 22, ry + 46);
+
+    const title = film.name || film.title || film.Name || 'Untitled';
+    const yr = getFilmYear(film);
+    const label = yr ? `${title} (${yr})` : title;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 25px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(truncateText(ctx, label, contentW - 210), padX + 82, ry + 46);
+
+    const r = normalizeRating(film.rating ?? film.Rating);
+    const rText = r ? `★ ${r.toFixed(1)}` : '—';
+    ctx.fillStyle = '#f5c451';
+    ctx.font = '800 24px Inter, system-ui, -apple-system, sans-serif';
+    const rw = ctx.measureText(rText).width;
+    ctx.fillText(rText, W - padX - 24 - rw, ry + 46);
+  });
+
+  y += Math.max(1, displayTop.length) * (rowH + rowGap) + 28;
+
+  // 1. Vibe Bar + Percentage Legend
+  const vibes = computeVibeBreakdown(films);
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.font = '800 20px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText('CINEMATIC VIBE', padX, y);
+  y += 18;
+
+  const barH = 22;
+  const warmW = (contentW * vibes.warm) / 100;
+  const noirW = (contentW * vibes.noir) / 100;
+  const neonW = Math.max(0, contentW - warmW - noirW);
+
+  ctx.save();
+  roundRectPath(ctx, padX, y, contentW, barH, 11);
+  ctx.clip();
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(padX, y, warmW, barH);
+  ctx.fillStyle = '#8b5cf6';
+  ctx.fillRect(padX + warmW, y, noirW, barH);
+  ctx.fillStyle = '#22d3ee';
+  ctx.fillRect(padX + warmW + noirW, y, neonW, barH);
+  ctx.restore();
+
+  y += barH + 28;
+  const legendItems = [
+    { label: `Warm ${vibes.warm}%`, color: '#f59e0b' },
+    { label: `Noir ${vibes.noir}%`, color: '#8b5cf6' },
+    { label: `Neon ${vibes.neon}%`, color: '#22d3ee' }
+  ];
+  let lx = padX;
+  legendItems.forEach((item, idx) => {
+    ctx.beginPath();
+    ctx.arc(lx + 7, y - 7, 7, 0, Math.PI * 2);
+    ctx.fillStyle = item.color;
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.font = '700 22px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(item.label, lx + 22, y);
+    lx += 22 + ctx.measureText(item.label).width;
+
+    if (idx < legendItems.length - 1) {
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.fillText('·', lx + 14, y);
+      lx += 36;
+    }
+  });
+
+  // 2. Taste Persona Card
+  y += 34;
+  const auteurInfo = computeAuteurAndEra(films);
+  const personaInfo = deriveTastePersona(films, avgRating, auteurInfo);
+  const personaH = 134;
+  roundRectPath(ctx, padX, y, contentW, personaH, 22);
+  const pGrad = ctx.createLinearGradient(padX, y, padX + contentW, y + personaH);
+  pGrad.addColorStop(0, 'rgba(251, 54, 64, 0.14)');
+  pGrad.addColorStop(1, 'rgba(245, 196, 81, 0.10)');
+  ctx.fillStyle = pGrad;
+  ctx.fill();
+  const bGrad = ctx.createLinearGradient(padX, y, padX + contentW, y + personaH);
+  bGrad.addColorStop(0, 'rgba(251, 54, 64, 0.55)');
+  bGrad.addColorStop(1, 'rgba(245, 196, 81, 0.45)');
+  ctx.strokeStyle = bGrad;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#f5c451';
+  ctx.font = '800 18px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText('TASTE PERSONA', padX + 26, y + 38);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 34px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText(personaInfo.title, padX + 26, y + 80);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.font = '600 21px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText(truncateText(ctx, personaInfo.subtitle, contentW - 52), padX + 26, y + 114);
+
+  // 3. Mini Monthly Calendar Heatmap OR 2026 Sparkline + Streak
+  y += personaH + 34;
+  const { dateCounts, longestStreak, biggestBinge } = computeStreakAndBinge(films);
+  const streakLabel = longestStreak >= 2 ? `Longest Streak: ${longestStreak}d` : `Biggest Binge: ${biggestBinge} in 1d`;
+
+  const heatH = 264;
+  roundRectPath(ctx, padX, y, contentW, heatH, 22);
+  ctx.fillStyle = 'rgba(255,255,255,0.03)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.font = '800 20px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText(isWrapped2026 ? '2026 MONTHLY CADENCE' : 'WATCH CALENDAR', padX + 24, y + 40);
+
+  // Streak / Binge pill badge
+  ctx.font = '700 20px Inter, system-ui, -apple-system, sans-serif';
+  const pillTextW = ctx.measureText(streakLabel).width;
+  const pillW = pillTextW + 28;
+  const pillX = padX + contentW - 24 - pillW;
+  roundRectPath(ctx, pillX, y + 16, pillW, 34, 17);
+  ctx.fillStyle = 'rgba(251, 54, 64, 0.18)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(251, 54, 64, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(streakLabel, pillX + 14, y + 40);
+
+  if (isWrapped2026) {
+    // 12-month bar sparkline
+    const monthCounts = Array(12).fill(0);
+    films.forEach((f) => {
+      const my = getMonthYear(f);
+      if (my && my.startsWith('2026-')) {
+        const mIdx = parseInt(my.slice(5, 7), 10) - 1;
+        if (mIdx >= 0 && mIdx < 12) monthCounts[mIdx] += 1;
+      }
+    });
+    const maxM = Math.max(1, ...monthCounts);
+    const barAreaX = padX + 28;
+    const barAreaW = contentW - 56;
+    const barSlotW = barAreaW / 12;
+    const maxBarH = 135;
+    const baseLineY = y + 210;
+    const mLabels = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+
+    monthCounts.forEach((cnt, idx) => {
+      const bx = barAreaX + idx * barSlotW + 8;
+      const bw = barSlotW - 16;
+      const bh = cnt === 0 ? 8 : Math.max(18, Math.round((cnt / maxM) * maxBarH));
+      roundRectPath(ctx, bx, baseLineY - bh, bw, bh, 6);
+      ctx.fillStyle = cnt === 0 ? 'rgba(255,255,255,0.08)' : (cnt === maxM ? '#fb3640' : 'rgba(251, 54, 64, 0.65)');
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.font = '700 18px Inter, system-ui, -apple-system, sans-serif';
+      const lw = ctx.measureText(mLabels[idx]).width;
+      ctx.fillText(mLabels[idx], bx + (bw - lw) / 2, baseLineY + 28);
+    });
+  } else {
+    // 7-column (M T W T F S S) mini calendar grid
+    const [yrStr, moStr] = (monthYear || '2026-08').split('-');
+    const yrNum = parseInt(yrStr, 10) || 2026;
+    const moNum = parseInt(moStr, 10) || 8;
+    const daysInMonth = new Date(yrNum, moNum, 0).getDate();
+    const firstDayJs = new Date(yrNum, moNum - 1, 1).getDay(); // 0=Sun..6=Sat
+    const startOffset = (firstDayJs + 6) % 7; // 0=Mon..6=Sun
+
+    const dayHeaders = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+    const gridX = padX + 28;
+    const gridW = contentW - 56;
+    const colW = gridW / 7;
+    const headerY = y + 78;
+
+    dayHeaders.forEach((dh, idx) => {
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.font = '700 18px Inter, system-ui, -apple-system, sans-serif';
+      const dw = ctx.measureText(dh).width;
+      ctx.fillText(dh, gridX + idx * colW + (colW - dw) / 2, headerY);
+    });
+
+    const totalCells = startOffset + daysInMonth;
+    const rows = Math.ceil(totalCells / 7);
+    const cellSize = Math.min(30, Math.floor((heatH - 96) / rows) - 4);
+    const cellStartY = headerY + 14;
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const idx = startOffset + d - 1;
+      const col = idx % 7;
+      const row = Math.floor(idx / 7);
+      const cx = gridX + col * colW + (colW - cellSize) / 2;
+      const cy = cellStartY + row * (cellSize + 5);
+      const key = `${yrStr}-${String(moNum).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const cnt = dateCounts[key] || 0;
+
+      roundRectPath(ctx, cx, cy, cellSize, cellSize, 7);
+      if (cnt === 0) {
+        ctx.fillStyle = 'rgba(255,255,255,0.06)';
+        ctx.fill();
+      } else if (cnt === 1) {
+        ctx.fillStyle = 'rgba(251, 54, 64, 0.55)';
+        ctx.fill();
+      } else {
+        ctx.save();
+        ctx.shadowColor = 'rgba(251, 54, 64, 0.85)';
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = '#fb3640';
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  // 4. Auteur & Era Span 2-Column Footer Strip
+  y += heatH + 26;
+  const stripH = 104;
+  const stripGap = 16;
+  const stripColW = (contentW - stripGap) / 2;
+
+  // Left: Top Director
+  roundRectPath(ctx, padX, y, stripColW, stripH, 18);
+  ctx.fillStyle = 'rgba(255,255,255,0.035)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.font = '800 18px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText('TOP DIRECTOR', padX + 22, y + 36);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 26px Inter, system-ui, -apple-system, sans-serif';
+  const dirLabel = auteurInfo.topDirectorCount > 0
+    ? `${auteurInfo.topDirector} (${auteurInfo.topDirectorCount})`
+    : auteurInfo.topDirector;
+  ctx.fillText(truncateText(ctx, dirLabel, stripColW - 44), padX + 22, y + 76);
+
+  // Right: Era Span
+  const rx = padX + stripColW + stripGap;
+  roundRectPath(ctx, rx, y, stripColW, stripH, 18);
+  ctx.fillStyle = 'rgba(255,255,255,0.035)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.font = '800 18px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText('ERA SPAN', rx + 22, y + 36);
+
+  ctx.fillStyle = '#f5c451';
+  ctx.font = '800 26px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText(auteurInfo.eraLabel, rx + 22, y + 76);
+
+  // Footer mark
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.font = '700 20px Inter, system-ui, -apple-system, sans-serif';
+  const foot = 'cinefy.app';
+  const fw = ctx.measureText(foot).width;
+  ctx.fillText(foot, (W - fw) / 2, H - 42);
+
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  const dataUrl = canvas.toDataURL('image/png');
+  return { blob, dataUrl };
+}
+
 export default function RewindView({ diary = [], onSelectMovie }) {
   // Extract all unique months and sort descending
   const months = useMemo(() => {
@@ -44,6 +571,7 @@ export default function RewindView({ diary = [], onSelectMovie }) {
 
   const [selectedMonth, setSelectedMonth] = useState(() => months[0] || '2026-08');
   const [timeframe, setTimeframe] = useState('month'); // 'month' | '30d' | 'all'
+  const [modalPeriod, setModalPeriod] = useState('month'); // 'month' | '2026'
   const [aspectRatio, setAspectRatio] = useState('story'); // 'story' | 'bento'
   const [previewCard, setPreviewCard] = useState({ blob: null, dataUrl: '' });
   const [isExporting, setIsExporting] = useState(false);
@@ -169,28 +697,67 @@ export default function RewindView({ diary = [], onSelectMovie }) {
     return { count, hrs, avg, top };
   }, [scopedFilms]);
 
+  const modalFilms = useMemo(() => {
+    if (modalPeriod === '2026') {
+      return diary.filter(f => {
+        const my = getMonthYear(f);
+        return my && my.startsWith('2026-');
+      });
+    }
+    return scopedFilms;
+  }, [diary, modalPeriod, scopedFilms]);
+
+  const modalStats = useMemo(() => {
+    const count = modalFilms.length;
+    const mins = modalFilms.reduce((acc, f) => acc + (f.runtime || f.Runtime || 110), 0);
+    const hrs = mins / 60;
+    const rList = modalFilms.map(f => normalizeRating(f.rating ?? f.Rating)).filter(r => r !== null);
+    const avg = rList.length > 0 ? rList.reduce((a, b) => a + b, 0) / rList.length : null;
+    const top = [...modalFilms].sort((a, b) => (normalizeRating(b.rating ?? b.Rating) ?? 0) - (normalizeRating(a.rating ?? a.Rating) ?? 0)).slice(0, 4);
+    return { count, hrs, avg, top };
+  }, [modalFilms]);
+
+  const modalTimeframeLabel = modalPeriod === '2026' ? '2026 Wrapped' : timeframeLabel;
+
+  const buildCard = () => {
+    const isWrapped2026 = modalPeriod === '2026';
+    if (aspectRatio === 'story') {
+      return generateRewindStoryCard({
+        timeframeLabel: modalTimeframeLabel,
+        monthYear: activeMonth,
+        isWrapped2026,
+        totalFilms: modalStats.count,
+        totalHours: modalStats.hrs,
+        avgRating: modalStats.avg,
+        topFilms: modalStats.top,
+        films: modalFilms
+      });
+    }
+    return generateStoryCard({
+      timeframeLabel: modalTimeframeLabel,
+      monthYear: activeMonth,
+      aspectRatio,
+      totalFilms: modalStats.count,
+      totalHours: modalStats.hrs,
+      avgRating: modalStats.avg,
+      topFilms: modalStats.top,
+      films: modalFilms
+    });
+  };
+
   useEffect(() => {
     if (!isShareModalOpen) return undefined;
     let active = true;
-    if (scopedFilms.length === 0) {
+    if (modalFilms.length === 0) {
       setPreviewCard({ blob: null, dataUrl: '' });
       return undefined;
     }
     setPreviewCard({ blob: null, dataUrl: '' });
-    generateStoryCard({
-      timeframeLabel,
-      monthYear: activeMonth,
-      aspectRatio,
-      totalFilms: scopedStats.count,
-      totalHours: scopedStats.hrs,
-      avgRating: scopedStats.avg,
-      topFilms: scopedStats.top,
-      films: scopedFilms
-    }).then(res => {
+    buildCard().then(res => {
       if (active && res) setPreviewCard(res);
     }).catch(() => {});
     return () => { active = false; };
-  }, [isShareModalOpen, scopedFilms, scopedStats, timeframeLabel, activeMonth, aspectRatio]);
+  }, [isShareModalOpen, modalFilms, modalStats, modalTimeframeLabel, modalPeriod, activeMonth, aspectRatio]);
 
   useEffect(() => {
     if (!isShareModalOpen) return undefined;
@@ -209,20 +776,11 @@ export default function RewindView({ diary = [], onSelectMovie }) {
   const handleDownloadPng = async () => {
     setIsExporting(true);
     try {
-      const card = previewCard.blob ? previewCard : await generateStoryCard({
-        timeframeLabel,
-        monthYear: activeMonth,
-        aspectRatio,
-        totalFilms: scopedStats.count,
-        totalHours: scopedStats.hrs,
-        avgRating: scopedStats.avg,
-        topFilms: scopedStats.top,
-        films: scopedFilms
-      });
+      const card = previewCard.blob ? previewCard : await buildCard();
       const url = URL.createObjectURL(card.blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `cinefy_${timeframe}_${aspectRatio}.png`;
+      link.download = `cinefy_${modalPeriod === '2026' ? '2026_wrapped' : timeframe}_${aspectRatio}.png`;
       link.click();
       URL.revokeObjectURL(url);
       confetti({ particleCount: 40, spread: 55, origin: { y: 0.6 } });
@@ -237,22 +795,13 @@ export default function RewindView({ diary = [], onSelectMovie }) {
   const handleShareStory = async () => {
     setIsExporting(true);
     try {
-      const card = previewCard.blob ? previewCard : await generateStoryCard({
-        timeframeLabel,
-        monthYear: activeMonth,
-        aspectRatio,
-        totalFilms: scopedStats.count,
-        totalHours: scopedStats.hrs,
-        avgRating: scopedStats.avg,
-        topFilms: scopedStats.top,
-        films: scopedFilms
-      });
+      const card = previewCard.blob ? previewCard : await buildCard();
 
-      const file = new File([card.blob], `cinefy_${timeframe}_${aspectRatio}.png`, { type: 'image/png' });
+      const file = new File([card.blob], `cinefy_${modalPeriod === '2026' ? '2026_wrapped' : timeframe}_${aspectRatio}.png`, { type: 'image/png' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({
           files: [file],
-          title: `Cinefy Rewind - ${timeframeLabel}`
+          title: `Cinefy Rewind - ${modalTimeframeLabel}`
         });
         triggerFeedback('Shared!');
       } else if (navigator.clipboard && window.ClipboardItem) {
@@ -415,7 +964,7 @@ export default function RewindView({ diary = [], onSelectMovie }) {
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <span style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff' }}>
-                Share {timeframeLabel} Recap
+                Share {modalTimeframeLabel} Recap
               </span>
               <button
                 type="button"
@@ -438,7 +987,32 @@ export default function RewindView({ diary = [], onSelectMovie }) {
               </button>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'inline-flex', background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-sm)', padding: '3px', gap: '2px' }}>
+                {[
+                  { id: 'month', label: 'This Month' },
+                  { id: '2026', label: '2026 Wrapped' }
+                ].map(p => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setModalPeriod(p.id)}
+                    style={{
+                      background: modalPeriod === p.id ? 'var(--accent-ruby)' : 'transparent',
+                      color: modalPeriod === p.id ? '#ffffff' : 'var(--text-secondary)',
+                      border: 'none',
+                      borderRadius: '6px',
+                      padding: '6px 12px',
+                      fontSize: '12px',
+                      fontWeight: '700',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
               <div style={{ display: 'inline-flex', background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-sm)', padding: '3px', gap: '2px' }}>
                 {[
                   { id: 'story', label: '9:16 Story' },
