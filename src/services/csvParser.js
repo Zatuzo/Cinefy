@@ -4,6 +4,7 @@ import { fetchMovieMetadataByName } from './tmdb';
 
 export function parseCSVText(csvText) {
   if (!csvText || typeof csvText !== 'string') return [];
+  csvText = csvText.replace(/^\uFEFF/, '');
 
   const parsedRows = [];
   let currentRow = [];
@@ -61,7 +62,7 @@ export function parseCSVText(csvText) {
     }
   }
 
-  const headers = parsedRows[headerIndex].map(h => h.trim());
+  const headers = parsedRows[headerIndex].map(h => h.replace(/^\uFEFF/, '').trim());
   const rows = [];
   for (let i = headerIndex + 1; i < parsedRows.length; i++) {
     const values = parsedRows[i];
@@ -86,17 +87,17 @@ export async function processLetterboxdFiles(files, onProgress) {
 
     if (norm === 'likes/films.csv' || norm.endsWith('/likes/films.csv')) {
       fileDataMap['likes_films'] = rows;
-    } else if (base === 'profile.csv' || base.includes('profile')) {
+    } else if (base === 'profile.csv') {
       fileDataMap['profile'] = rows;
-    } else if (base === 'diary.csv' || base.includes('diary')) {
+    } else if (base === 'diary.csv') {
       fileDataMap['diary'] = rows;
-    } else if (base === 'ratings.csv' || base.includes('rating')) {
+    } else if (base === 'ratings.csv') {
       fileDataMap['ratings'] = rows;
-    } else if (base === 'reviews.csv' || base.includes('review')) {
+    } else if (base === 'reviews.csv') {
       fileDataMap['reviews'] = rows;
-    } else if (base === 'watchlist.csv' || base.includes('watchlist')) {
+    } else if (base === 'watchlist.csv') {
       fileDataMap['watchlist'] = rows;
-    } else if (base === 'watched.csv' || base.includes('watched')) {
+    } else if (base === 'watched.csv') {
       fileDataMap['watched'] = rows;
     } else {
       fileDataMap[norm] = rows;
@@ -189,8 +190,9 @@ export async function processLetterboxdFiles(files, onProgress) {
   const seenEntries = new Set();
 
   const diary = baseRows.map((row, i) => {
-    const name = (row['Name'] || row['name'] || row['Title'] || 'Untitled').trim();
+    const name = (row['Name'] || row['name'] || row['Title'] || '').trim();
     const cleanName = name.toLowerCase();
+    if (!name || cleanName === 'untitled') return null;
     const year = parseInt(row['Year'] || row['year'], 10) || null;
     const dateStr = row['Watched Date'] || row['Date'] || '';
     const uri = row['Letterboxd URI'] || row['URI'] || '';
@@ -246,13 +248,14 @@ export async function processLetterboxdFiles(files, onProgress) {
       runtime: 115,
       review
     };
-  });
+  }).filter(Boolean);
 
   // If reviews.csv has reviews for films not listed in diary.csv, add them
   if (fileDataMap['reviews'] && fileDataMap['diary']) {
     fileDataMap['reviews'].forEach((r, idx) => {
-      const name = (r['Name'] || r['name'] || r['Title'] || 'Untitled').trim();
+      const name = (r['Name'] || r['name'] || r['Title'] || '').trim();
       const cleanName = name.toLowerCase();
+      if (!name || cleanName === 'untitled') return;
       const year = parseInt(r['Year'] || r['year'], 10) || null;
       const dateStr = r['Watched Date'] || r['Date'] || '';
       const entryKey = `${cleanName}_${year || ''}_${dateStr}`;
@@ -381,10 +384,10 @@ export async function processLetterboxdFiles(files, onProgress) {
     .filter((row) => {
       const name = (row['Name'] || row['name'] || row['Title'] || '').trim().toLowerCase();
       const year = parseInt(row['Year'] || row['year'], 10) || '';
-      return name && !seenEntries.has(`${name}_${year}`);
+      return name && name !== 'untitled' && !seenEntries.has(`${name}_${year}`);
     })
     .map((row, i) => {
-      const name = (row['Name'] || row['name'] || row['Title'] || 'Untitled').trim();
+      const name = (row['Name'] || row['name'] || row['Title'] || '').trim();
       const year = parseInt(row['Year'] || row['year'], 10) || null;
 
       return {

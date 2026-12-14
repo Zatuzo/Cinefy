@@ -138,7 +138,9 @@ export default function App() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((item, idx) => {
+          return parsed
+            .filter((item) => item?.name && item.name.trim().toLowerCase() !== 'untitled')
+            .map((item, idx) => {
             const rawRating = item.rating ?? item.Rating;
             const numRating = rawRating !== undefined && rawRating !== null && rawRating !== '' ? Number(rawRating) : undefined;
             const rating = numRating !== undefined && Number.isFinite(numRating) && numRating > 0
@@ -162,7 +164,12 @@ export default function App() {
     try {
       if (localStorage.getItem('cinefy_library_mode') === 'empty') return [];
       const saved = localStorage.getItem('cinefy_watchlist');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return Array.isArray(parsed)
+          ? parsed.filter((item) => item?.name && item.name.trim().toLowerCase() !== 'untitled')
+          : [];
+      }
     } catch (e) {
       console.warn("Could not read watchlist from localStorage:", e);
     }
@@ -716,11 +723,13 @@ export default function App() {
   };
 
   const handleDataLoaded = (newDiary, newWatchlist, importedProfile = null) => {
-    if (newDiary && newDiary.length > 0) {
-      setDiary(newDiary);
+    const cleanDiary = (newDiary || []).filter((e) => e?.name && e.name.trim().toLowerCase() !== 'untitled');
+    const cleanWatchlist = (newWatchlist || []).filter((e) => e?.name && e.name.trim().toLowerCase() !== 'untitled');
+    if (cleanDiary.length > 0) {
+      setDiary(cleanDiary);
     }
-    if (newWatchlist && newWatchlist.length > 0) {
-      setWatchlist(newWatchlist);
+    if (cleanWatchlist.length > 0) {
+      setWatchlist(cleanWatchlist);
     }
     if (importedProfile) {
       try {
@@ -734,19 +743,19 @@ export default function App() {
     if (session?.user) {
       const uid = session.user.id;
       const upsertMap = new Map();
-      for (const item of newWatchlist || []) {
+      for (const item of cleanWatchlist) {
         const row = buildLibraryRow(uid, item, 'watchlist', 0);
         if (row) upsertMap.set(row.tmdb_id, row);
       }
-      for (const item of newDiary || []) {
+      for (const item of cleanDiary) {
         const row = buildLibraryRow(uid, item, 'watched', 0);
         if (row) upsertMap.set(row.tmdb_id, row);
       }
       if (upsertMap.size > 0) {
         upsertRowsToCloud(Array.from(upsertMap.values()));
       }
-      if (newDiary && newDiary.length > 0) {
-        const diaryEntryRows = newDiary
+      if (cleanDiary.length > 0) {
+        const diaryEntryRows = cleanDiary
           .map((item) => buildDiaryEntryRow(uid, item))
           .filter(Boolean);
         if (diaryEntryRows.length > 0) {
