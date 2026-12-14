@@ -20,24 +20,30 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
     setImportedSummary(null);
 
     try {
-      const { diary, watchlist } = await processLetterboxdFiles(files, (pct) => {
+      const { diary, watchlist, profile, stats } = await processLetterboxdFiles(files, (pct) => {
         setProgress(pct);
       });
 
-      if (diary.length > 0 || watchlist.length > 0) {
-        onDataLoaded(diary, watchlist);
-        setImportedSummary({ diaryCount: diary.length, watchlistCount: watchlist.length });
-        setStatusMsg(`Successfully imported ${diary.length} diary screenings and ${watchlist.length} watchlist films!`);
+      if (diary.length > 0 || watchlist.length > 0 || profile) {
+        onDataLoaded(diary, watchlist, profile);
+        setImportedSummary({
+          diaryCount: stats?.diaryCount ?? diary.length,
+          historicalWatchedCount: stats?.historicalWatchedCount ?? 0,
+          watchlistCount: stats?.watchlistCount ?? watchlist.length,
+          likedCount: stats?.likedCount ?? 0,
+          hasProfile: Boolean(profile)
+        });
+        setStatusMsg(`Successfully imported ${diary.length} diary/watched films and ${watchlist.length} watchlist films!`);
         setTimeout(() => {
           setIsProcessing(false);
         }, 600);
       } else {
-        setStatusMsg('No valid movie rows found in the selected CSV files.');
+        setStatusMsg('No valid movie rows found in the selected files.');
         setIsProcessing(false);
       }
     } catch (err) {
       console.error(err);
-      setStatusMsg('Error reading files. Please select valid Letterboxd export CSVs.');
+      setStatusMsg('Error reading files. Please select a valid Letterboxd .zip or .csv export.');
       setIsProcessing(false);
     }
   };
@@ -79,12 +85,12 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
         </div>
 
         <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginBottom: '16px', lineHeight: 1.5 }}>
-          Drop your exported Letterboxd CSV files here. You can select multiple files at once — Cinefy will automatically merge your diary dates, written reviews, ratings, and watchlist.
+          Drop your raw Letterboxd <b>.zip</b> archive or individual <b>.csv</b> files here — Cinefy will automatically extract and merge your diary, reviews, ratings, watched history, likes, watchlist, and profile.
         </p>
 
         {/* Supported Files Tags */}
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px' }}>
-          {['diary.csv', 'reviews.csv', 'watchlist.csv', 'ratings.csv'].map((fileName) => (
+          {['letterboxd-*.zip', 'diary.csv', 'reviews.csv', 'ratings.csv', 'watched.csv', 'watchlist.csv', 'likes/films.csv', 'profile.csv'].map((fileName) => (
             <span
               key={fileName}
               style={{
@@ -123,7 +129,7 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
             id="file-upload-input"
             type="file"
             multiple
-            accept=".csv"
+            accept=".csv,.zip"
             style={{ display: 'none' }}
             onChange={(e) => handleFiles(Array.from(e.target.files))}
           />
@@ -143,10 +149,10 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
           </div>
 
           <div style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff', marginBottom: '4px' }}>
-            Click or drag & drop Letterboxd CSVs
+            Click or drag & drop Letterboxd .zip or .csv files
           </div>
           <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Select <b>diary.csv</b>, <b>reviews.csv</b>, <b>watchlist.csv</b>, or all files at once
+            Drop your exported <b>.zip</b> directly, or select individual CSVs
           </div>
         </div>
 
@@ -172,12 +178,25 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
             padding: '12px 14px',
             marginBottom: '16px',
             display: 'flex',
-            alignItems: 'center',
+            alignItems: 'flex-start',
             gap: '10px'
           }}>
-            <CheckCircle2 size={18} style={{ color: '#10b981', flexShrink: 0 }} />
-            <div style={{ fontSize: '13px', color: '#ffffff' }}>
-              Imported <b>{importedSummary.diaryCount}</b> logged films and <b>{importedSummary.watchlistCount}</b> watchlist entries!
+            <CheckCircle2 size={18} style={{ color: '#10b981', flexShrink: 0, marginTop: '2px' }} />
+            <div style={{ fontSize: '12.5px', color: '#ffffff', lineHeight: 1.5 }}>
+              <div style={{ fontWeight: 700, marginBottom: '4px' }}>Import Complete</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 14px', color: '#cbd5e1' }}>
+                <span>Diary + Reviews: <b style={{ color: '#fff' }}>{importedSummary.diaryCount}</b></span>
+                {importedSummary.historicalWatchedCount > 0 && (
+                  <span>Historical Watched: <b style={{ color: '#fff' }}>{importedSummary.historicalWatchedCount}</b></span>
+                )}
+                <span>Watchlist: <b style={{ color: '#fff' }}>{importedSummary.watchlistCount}</b></span>
+                {importedSummary.likedCount > 0 && (
+                  <span>Liked Films: <b style={{ color: '#fff' }}>{importedSummary.likedCount}</b></span>
+                )}
+                {importedSummary.hasProfile && (
+                  <span>Profile: <b style={{ color: '#10b981' }}>Imported</b></span>
+                )}
+              </div>
             </div>
           </div>
         )}

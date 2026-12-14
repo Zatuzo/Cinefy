@@ -176,8 +176,8 @@
 }
 
 .cf-profile-btn {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.04);
@@ -196,12 +196,12 @@
 }
 
 .cf-avatar {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   background: var(--accent-ruby);
   color: #ffffff;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 900;
   display: flex;
   align-items: center;

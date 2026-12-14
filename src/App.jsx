@@ -138,10 +138,18 @@ export default function App() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((item, idx) => ({
-            ...item,
-            id: item.id !== undefined && item.id !== null ? item.id : `log_${idx}_${Date.now()}`
-          }));
+          return parsed.map((item, idx) => {
+            const rawRating = item.rating ?? item.Rating;
+            const numRating = rawRating !== undefined && rawRating !== null && rawRating !== '' ? Number(rawRating) : undefined;
+            const rating = numRating !== undefined && Number.isFinite(numRating) && numRating > 0
+              ? Math.min(5, Math.max(0, numRating > 5 ? numRating / 2 : numRating))
+              : undefined;
+            return {
+              ...item,
+              rating,
+              id: item.id !== undefined && item.id !== null ? item.id : `log_${idx}_${Date.now()}`
+            };
+          });
         }
       }
     } catch (e) {
@@ -262,7 +270,7 @@ export default function App() {
               name: row.title || 'Untitled',
               title: row.title || 'Untitled',
               year: row.year || undefined,
-              rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : undefined,
+              rating: row.rating !== null && row.rating !== undefined ? Math.min(5, Math.max(0, Number(row.rating) > 5 ? Number(row.rating) / 2 : Number(row.rating))) : undefined,
               watchedDate: row.watched_date || undefined,
               review: row.review || undefined,
               rewatch: Boolean(row.rewatch)
@@ -273,7 +281,7 @@ export default function App() {
               name: row.title || 'Untitled',
               title: row.title || 'Untitled',
               year: row.year || undefined,
-              rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : undefined,
+              rating: row.rating !== null && row.rating !== undefined ? Math.min(5, Math.max(0, Number(row.rating) > 5 ? Number(row.rating) / 2 : Number(row.rating))) : undefined,
               watchedDate: row.watched_date || undefined,
               review: row.review || undefined
             }));
@@ -301,7 +309,7 @@ export default function App() {
               name: row.title || 'Untitled',
               title: row.title || 'Untitled',
               year: row.year || undefined,
-              rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : undefined,
+              rating: row.rating !== null && row.rating !== undefined ? Math.min(5, Math.max(0, Number(row.rating) > 5 ? Number(row.rating) / 2 : Number(row.rating))) : undefined,
               watchedDate: row.watched_date || undefined,
               review: row.review || undefined,
               rewatch: Boolean(row.rewatch)
@@ -332,7 +340,7 @@ export default function App() {
                 name: row.title || 'Untitled',
                 title: row.title || 'Untitled',
                 year: row.year || undefined,
-                rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : undefined,
+                rating: row.rating !== null && row.rating !== undefined ? Math.min(5, Math.max(0, Number(row.rating) > 5 ? Number(row.rating) / 2 : Number(row.rating))) : undefined,
                 watchedDate: row.watched_date || undefined,
                 review: row.review || undefined
               };
@@ -596,24 +604,29 @@ export default function App() {
 
   // CRUD: Save or Log Film (Supports both editing a specific screening AND logging new rewatches)
   const handleSaveFilm = (filmData, isEditing = false, entryIdToUpdate = null) => {
+    const rawR = filmData.rating;
+    const numR = rawR !== undefined && rawR !== null && rawR !== '' ? Number(rawR) : undefined;
+    const normalizedFilmData = numR !== undefined && Number.isFinite(numR) && numR > 0
+      ? { ...filmData, rating: Math.min(5, Math.max(0, numR > 5 ? numR / 2 : numR)) }
+      : filmData;
     const existingEntry = isEditing && entryIdToUpdate
       ? diaryRef.current.find(item => item.id === entryIdToUpdate)
       : null;
-    const hasBeenLoggedBefore = diaryRef.current.some(item => isSameFilm(item, filmData));
+    const hasBeenLoggedBefore = diaryRef.current.some(item => isSameFilm(item, normalizedFilmData));
     const savedEntry = isEditing && entryIdToUpdate
-      ? { ...(existingEntry || {}), ...filmData, id: entryIdToUpdate }
+      ? { ...(existingEntry || {}), ...normalizedFilmData, id: entryIdToUpdate }
       : {
-          ...filmData,
-          id: filmData.id && !diaryRef.current.some(p => p.id === filmData.id)
-            ? filmData.id
+          ...normalizedFilmData,
+          id: normalizedFilmData.id && !diaryRef.current.some(p => p.id === normalizedFilmData.id)
+            ? normalizedFilmData.id
             : `log_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-          rewatch: filmData.rewatch !== undefined ? filmData.rewatch : hasBeenLoggedBefore
+          rewatch: normalizedFilmData.rewatch !== undefined ? normalizedFilmData.rewatch : hasBeenLoggedBefore
         };
 
     setDiary(prev => {
       if (isEditing && entryIdToUpdate) {
         // ONLY update the specific screening entry being edited
-        return prev.map(item => item.id === entryIdToUpdate ? { ...item, ...filmData, id: entryIdToUpdate } : item);
+        return prev.map(item => item.id === entryIdToUpdate ? { ...item, ...normalizedFilmData, id: entryIdToUpdate } : item);
       }
 
       return [savedEntry, ...prev];
@@ -702,12 +715,19 @@ export default function App() {
     }
   };
 
-  const handleDataLoaded = (newDiary, newWatchlist) => {
+  const handleDataLoaded = (newDiary, newWatchlist, importedProfile = null) => {
     if (newDiary && newDiary.length > 0) {
       setDiary(newDiary);
     }
     if (newWatchlist && newWatchlist.length > 0) {
       setWatchlist(newWatchlist);
+    }
+    if (importedProfile) {
+      try {
+        localStorage.setItem('cinefy_letterboxd_profile', JSON.stringify(importedProfile));
+      } catch (e) {
+        console.warn('Failed to persist Letterboxd profile:', e);
+      }
     }
     setLibraryMode('user');
 

@@ -4,6 +4,31 @@ import { TMDB_API_KEY, TMDB_BASE_URL, TMDB_IMAGE_BASE } from '../config';
 const CACHE_KEY = 'cinefy_tmdb_cache_v2';
 const personFilmographyCache = new Map();
 const richMovieCache = new Map();
+const inFlightMetadata = new Map();
+
+const MAX_CONCURRENT_TMDB = 4;
+let activeTmdbRequests = 0;
+const tmdbQueue = [];
+
+function enqueueTmdbFetch(url) {
+  return new Promise((resolve, reject) => {
+    const run = () => {
+      activeTmdbRequests++;
+      fetch(url)
+        .then(resolve, reject)
+        .finally(() => {
+          activeTmdbRequests--;
+          const next = tmdbQueue.shift();
+          if (next) next();
+        });
+    };
+    if (activeTmdbRequests < MAX_CONCURRENT_TMDB) {
+      run();
+    } else {
+      tmdbQueue.push(run);
+    }
+  });
+}
 
 const GENRE_ID_MAP = {
   'Action': 28,
@@ -118,6 +143,13 @@ export async function searchTMDbMovies(query) {
   }
 }
 
+export function getCachedPosterUrl(name, year) {
+  const sanitized = sanitizeTitle(name);
+  if (!sanitized) return null;
+  const cacheKey = `dossier_meta_${sanitized.toLowerCase()}_${year || ''}`;
+  return initCacheMap().get(cacheKey)?.poster || null;
+}
+
 export async function fetchMovieMetadataByName(name, year) {
   const sanitized = sanitizeTitle(name);
   if (!sanitized || !TMDB_API_KEY) {
@@ -129,65 +161,79 @@ export async function fetchMovieMetadataByName(name, year) {
   const cache = getCache();
   if (cache[cacheKey]) return cache[cacheKey];
 
-  try {
-    let url = `${TMDB_BASE_URL}/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(sanitized)}`;
-    if (year) url += `&year=${year}`;
-    
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('Search failed');
-    const data = await res.json();
-    const firstMatch = (data.results || [])[0];
-    if (!firstMatch) {
+  if (inFlightMetadata.has(cacheKey)) {
+    return inFlightMetadata.get(cacheKey);
+  }
+
+  const promise = (async () => {
+    try {
+      let url = `${TMDB_BASE_URL}/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(sanitized)}`;
+      if (year) url += `&year=${year}`;
+      
+      const res = await enqueueTmdbFetch(url);
+      if (!res.ok) throw new Error('Search failed');
+      const data = await res.json();
+      const firstMatch = (data.results || [])[0];
+      if (!firstMatch) {
+        return { director: '', genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [] };
+      }
+
+      const detailUrl = `${TMDB_BASE_URL}/movie/${firstMatch.id}?api_key=${TMDB_API_KEY}&append_to_response=credits`;
+      const detailRes = await enqueueTmdbFetch(detailUrl);
+      const detailData = await detailRes.json();
+
+      const crew = detailData.credits?.crew || [];
+      const directorCrew = crew.filter(c => c.job === 'Director');
+      const directors = directorCrew.map(c => c.name);
+      const director = directors.length > 0 ? directors.join(', ') : '';
+      const directorId = directorCrew[0]?.id || null;
+      const genreList = (detailData.genres || []).map(g => g.name);
+      const genres = genreList.join(', ') || 'Cinema';
+      const poster = detailData.poster_path ? `${TMDB_IMAGE_BASE}${detailData.poster_path}` : (firstMatch.poster_path ? `${TMDB_IMAGE_BASE}${firstMatch.poster_path}` : null);
+      const backdrop = detailData.backdrop_path ? `${TMDB_IMAGE_BASE}${detailData.backdrop_path}` : (firstMatch.backdrop_path ? `${TMDB_IMAGE_BASE}${firstMatch.backdrop_path}` : null);
+      const runtime = detailData.runtime || 110;
+      const cast = (detailData.credits?.cast || []).slice(0, 8).map(c => ({
+        id: c.id,
+        name: c.name,
+        character: c.character || '',
+        profile_path: c.profile_path || null
+      }));
+      const tagline = detailData.tagline || '';
+      const voteAverage = detailData.vote_average ? Number(detailData.vote_average.toFixed(1)) : (firstMatch.vote_average ? Number(firstMatch.vote_average.toFixed(1)) : 0);
+      const voteCount = detailData.vote_count || firstMatch.vote_count || 0;
+
+      const result = {
+        tmdbId: firstMatch.id,
+        title: detailData.title || firstMatch.title || name,
+        year: detailData.release_date ? parseInt(detailData.release_date.split('-')[0], 10) : year,
+        director,
+        directorId,
+        genre: genres,
+        genres: genreList.length > 0 ? genreList : ['Cinema'],
+        overview: detailData.overview || firstMatch.overview || '',
+        tagline,
+        poster,
+        backdrop,
+        runtime,
+        voteAverage,
+        voteCount,
+        cast
+      };
+
+      cache[cacheKey] = result;
+      setCache(cache);
+      return result;
+    } catch (err) {
+      console.warn('TMDb metadata fetch failed:', err);
       return { director: '', genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [] };
+    } finally {
+      inFlightMetadata.delete(cacheKey);
     }
+  })();
 
-    const detailUrl = `${TMDB_BASE_URL}/movie/${firstMatch.id}?api_key=${TMDB_API_KEY}&append_to_response=credits`;
-    const detailRes = await fetch(detailUrl);
-    const detailData = await detailRes.json();
-
-    const crew = detailData.credits?.crew || [];
-    const directorCrew = crew.filter(c => c.job === 'Director');
-    const directors = directorCrew.map(c => c.name);
-    const director = directors.length > 0 ? directors.join(', ') : '';
-    const directorId = directorCrew[0]?.id || null;
-    const genreList = (detailData.genres || []).map(g => g.name);
-    const genres = genreList.join(', ') || 'Cinema';
-    const poster = detailData.poster_path ? `${TMDB_IMAGE_BASE}${detailData.poster_path}` : (firstMatch.poster_path ? `${TMDB_IMAGE_BASE}${firstMatch.poster_path}` : null);
-    const backdrop = detailData.backdrop_path ? `${TMDB_IMAGE_BASE}${detailData.backdrop_path}` : (firstMatch.backdrop_path ? `${TMDB_IMAGE_BASE}${firstMatch.backdrop_path}` : null);
-    const runtime = detailData.runtime || 110;
-    const cast = (detailData.credits?.cast || []).slice(0, 8).map(c => ({
-      id: c.id,
-      name: c.name,
-      character: c.character || '',
-      profile_path: c.profile_path || null
-    }));
-    const tagline = detailData.tagline || '';
-    const voteAverage = detailData.vote_average ? Number(detailData.vote_average.toFixed(1)) : (firstMatch.vote_average ? Number(firstMatch.vote_average.toFixed(1)) : 0);
-    const voteCount = detailData.vote_count || firstMatch.vote_count || 0;
-
-    const result = {
-      tmdbId: firstMatch.id,
-      title: detailData.title || firstMatch.title || name,
-      year: detailData.release_date ? parseInt(detailData.release_date.split('-')[0], 10) : year,
-      director,
-      directorId,
-      genre: genres,
-      genres: genreList.length > 0 ? genreList : ['Cinema'],
-      overview: detailData.overview || firstMatch.overview || '',
-      tagline,
-      poster,
-      backdrop,
-      runtime,
-      voteAverage,
-      voteCount,
-      cast
-    };
-
-    cache[cacheKey] = result;
-    setCache(cache);
-    return result;
-  } catch (err) {
-    console.warn('TMDb metadata fetch failed:', err);
+  inFlightMetadata.set(cacheKey, promise);
+  return promise;
+}
     return { director: '', genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [] };
   }
 }

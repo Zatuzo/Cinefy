@@ -174,6 +174,17 @@ export default function CinefyNavbar({
 
           <button
             type="button"
+            className="cf-rail-log-btn"
+            onClick={() => onOpenQuickLog(null)}
+            title="Log Film"
+            aria-label="Log Film"
+          >
+            <Plus size={18} strokeWidth={2.8} />
+            <span className="cf-rail-log-label">Log</span>
+          </button>
+
+          <button
+            type="button"
             className={`cf-rail-item cf-rail-search-btn ${isSearchOpen ? 'active' : ''}`}
             onClick={openSearchModal}
             title="Search Films (⌘K)"
@@ -213,19 +224,8 @@ export default function CinefyNavbar({
           })}
         </nav>
 
-        {/* Bottom: Compact +Log Button & User Avatar */}
+        {/* Bottom: User Avatar */}
         <div className="cf-rail-bottom">
-          <button
-            type="button"
-            className="cf-rail-log-btn"
-            onClick={() => onOpenQuickLog(null)}
-            title="Log Film"
-            aria-label="Log Film"
-          >
-            <Plus size={18} strokeWidth={2.8} />
-            <span className="cf-rail-log-label">Log</span>
-          </button>
-
           <div className="cf-profile-item" ref={profileDropdownRef}>
             <button
               type="button"

@@ -1,24 +1,30 @@
 // src/components/PosterImage.jsx
 import React, { useState, useEffect, useRef } from 'react';
 import { Film } from 'lucide-react';
-import { fetchMovieMetadataByName } from '../services/tmdb';
+import { fetchMovieMetadataByName, getCachedPosterUrl } from '../services/tmdb';
+
+function optimizePosterUrl(url) {
+  if (!url || typeof url !== 'string') return url;
+  return url.replace(/\/(w500|original)\//, '/w342/');
+}
 
 export default function PosterImage({ src, name, year, className = "poster-img", style = {} }) {
-  const [imgSrc, setImgSrc] = useState(src);
+  const [imgSrc, setImgSrc] = useState(() => optimizePosterUrl(src) || optimizePosterUrl(getCachedPosterUrl(name, year)));
   const [hasError, setHasError] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const imgRef = useRef(null);
 
   useEffect(() => {
-    setImgSrc(src);
+    const initial = optimizePosterUrl(src) || optimizePosterUrl(getCachedPosterUrl(name, year));
+    setImgSrc(initial);
     setHasError(false);
     setIsLoaded(false);
 
-    // If no initial src, attempt fast metadata lookup
-    if (!src && name) {
+    // If no initial src or cached poster, attempt fast metadata lookup
+    if (!initial && name) {
       fetchMovieMetadataByName(name, year).then(meta => {
         if (meta && meta.poster) {
-          setImgSrc(meta.poster);
+          setImgSrc(optimizePosterUrl(meta.poster));
         }
       }).catch(() => {});
     }
@@ -79,13 +85,15 @@ export default function PosterImage({ src, name, year, className = "poster-img",
         alt={name || 'Movie Poster'}
         className={className}
         loading="lazy"
+        decoding="async"
         onLoad={() => setIsLoaded(true)}
         onError={() => {
           // Fallback to fetch if the current URL failed
           if (name && !hasError) {
             fetchMovieMetadataByName(name, year).then(meta => {
-              if (meta && meta.poster && meta.poster !== imgSrc) {
-                setImgSrc(meta.poster);
+              const optimized = optimizePosterUrl(meta?.poster);
+              if (optimized && optimized !== imgSrc) {
+                setImgSrc(optimized);
               } else {
                 setHasError(true);
               }

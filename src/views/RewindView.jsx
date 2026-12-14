@@ -23,6 +23,14 @@ function formatMonthLabel(monthStr) {
   return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 }
 
+const normalizeRating = (raw) => {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const scaled = n > 5 ? n / 2 : n;
+  return Math.min(5, Math.max(0, scaled));
+};
+
 export default function RewindView({ diary = [], onSelectMovie }) {
   // Extract all unique months and sort descending
   const months = useMemo(() => {
@@ -88,7 +96,7 @@ export default function RewindView({ diary = [], onSelectMovie }) {
   const totalFilms = monthFilms.length;
   const totalMins = monthFilms.reduce((acc, f) => acc + (f.runtime || f.Runtime || 110), 0);
   const totalHours = totalMins / 60;
-  const ratings = monthFilms.filter(f => f.rating || f.Rating).map(f => Number(f.rating || f.Rating));
+  const ratings = monthFilms.map(f => normalizeRating(f.rating ?? f.Rating)).filter(r => r !== null);
   const meanRating = ratings.length > 0 ? ratings.reduce((a, b) => a + b, 0) / ratings.length : null;
 
   // Peak Day
@@ -129,8 +137,8 @@ export default function RewindView({ diary = [], onSelectMovie }) {
   // All month films sorted by rating descending (unique films)
   const sortedMonthFilms = useMemo(() => {
     const sorted = [...monthFilms].sort((a, b) => {
-      const rA = a.rating ?? a.Rating ?? 0;
-      const rB = b.rating ?? b.Rating ?? 0;
+      const rA = normalizeRating(a.rating ?? a.Rating) ?? 0;
+      const rB = normalizeRating(b.rating ?? b.Rating) ?? 0;
       return rB - rA;
     });
 
@@ -155,9 +163,9 @@ export default function RewindView({ diary = [], onSelectMovie }) {
     const count = scopedFilms.length;
     const mins = scopedFilms.reduce((acc, f) => acc + (f.runtime || f.Runtime || 110), 0);
     const hrs = mins / 60;
-    const rList = scopedFilms.filter(f => f.rating || f.Rating).map(f => Number(f.rating || f.Rating));
+    const rList = scopedFilms.map(f => normalizeRating(f.rating ?? f.Rating)).filter(r => r !== null);
     const avg = rList.length > 0 ? rList.reduce((a, b) => a + b, 0) / rList.length : null;
-    const top = [...scopedFilms].sort((a, b) => (b.rating ?? b.Rating ?? 0) - (a.rating ?? a.Rating ?? 0)).slice(0, 4);
+    const top = [...scopedFilms].sort((a, b) => (normalizeRating(b.rating ?? b.Rating) ?? 0) - (normalizeRating(a.rating ?? a.Rating) ?? 0)).slice(0, 4);
     return { count, hrs, avg, top };
   }, [scopedFilms]);
 
