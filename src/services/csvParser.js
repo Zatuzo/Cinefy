@@ -174,6 +174,7 @@ export async function processLetterboxdFiles(files, onProgress) {
   ) {
     return {
       diary: [],
+      watchedOnly: [],
       watchlist: [],
       profile: null,
       stats: {
@@ -250,7 +251,7 @@ export async function processLetterboxdFiles(files, onProgress) {
     };
   }).filter(Boolean);
 
-  // If reviews.csv has reviews for films not listed in diary.csv, add them
+  // If reviews.csv has dated reviews for films not listed in diary.csv, add them
   if (fileDataMap['reviews'] && fileDataMap['diary']) {
     fileDataMap['reviews'].forEach((r, idx) => {
       const name = (r['Name'] || r['name'] || r['Title'] || '').trim();
@@ -258,21 +259,17 @@ export async function processLetterboxdFiles(files, onProgress) {
       if (!name || cleanName === 'untitled') return;
       const year = parseInt(r['Year'] || r['year'], 10) || null;
       const dateStr = r['Watched Date'] || r['Date'] || '';
-      const entryKey = `${cleanName}_${year || ''}_${dateStr}`;
+      if (!dateStr) return;
+      const d = new Date(dateStr);
+      if (isNaN(d.getTime())) return;
 
+      const entryKey = `${cleanName}_${year || ''}_${dateStr}`;
       if (!seenEntries.has(entryKey) && !seenEntries.has(`${cleanName}_${year || ''}`)) {
         seenEntries.add(entryKey);
-        let date = null;
-        let monthYear = 'Undated';
-        let dayOfWeek = 'N/A';
-        if (dateStr) {
-          const d = new Date(dateStr);
-          if (!isNaN(d.getTime())) {
-            date = dateStr;
-            monthYear = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-            dayOfWeek = d.toLocaleDateString('en-US', { weekday: 'long' });
-          }
-        }
+        seenEntries.add(`${cleanName}_${year || ''}`);
+        const date = dateStr;
+        const monthYear = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        const dayOfWeek = d.toLocaleDateString('en-US', { weekday: 'long' });
         diary.push({
           id: `rev_log_${idx + 1}_${Date.now()}`,
           name,
@@ -294,61 +291,43 @@ export async function processLetterboxdFiles(files, onProgress) {
     });
   }
 
-  // Merge remaining ratings.csv & watched.csv films not already in diary
-  let historicalWatchedCount = 0;
+  // Build undated historical watchedOnly catalog from watched.csv + ratings.csv (deduplicated by Name + Year)
+  const watchedOnly = [];
+  const seenWatchedOnly = new Set();
   const historicalSources = [
-    ...(fileDataMap['ratings'] || []),
-    ...(fileDataMap['watched'] || [])
+    ...(fileDataMap['watched'] || []),
+    ...(fileDataMap['ratings'] || [])
   ];
-  if (fileDataMap['diary'] || fileDataMap['reviews']) {
-    historicalSources.forEach((row, idx) => {
-      const name = (row['Name'] || row['name'] || row['Title'] || '').trim();
-      if (!name) return;
-      const cleanName = name.toLowerCase();
-      const year = parseInt(row['Year'] || row['year'], 10) || null;
-      const keyWithYear = `${cleanName}_${year || ''}`;
-      if (seenEntries.has(keyWithYear)) return;
-      seenEntries.add(keyWithYear);
+  historicalSources.forEach((row, idx) => {
+    const name = (row['Name'] || row['name'] || row['Title'] || '').trim();
+    if (!name) return;
+    const cleanName = name.toLowerCase();
+    if (cleanName === 'untitled') return;
+    const year = parseInt(row['Year'] || row['year'], 10) || null;
+    const keyWithYear = `${cleanName}_${year || ''}`;
+    if (seenWatchedOnly.has(keyWithYear)) return;
+    seenWatchedOnly.add(keyWithYear);
+    seenEntries.add(keyWithYear);
 
-      const uri = row['Letterboxd URI'] || row['URI'] || '';
-      const dateStr = row['Watched Date'] || row['Date'] || '';
-      let date = null;
-      let monthYear = 'Undated';
-      let dayOfWeek = 'N/A';
-      if (dateStr) {
-        const d = new Date(dateStr);
-        if (!isNaN(d.getTime())) {
-          date = dateStr;
-          monthYear = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-          dayOfWeek = d.toLocaleDateString('en-US', { weekday: 'long' });
-        }
-      }
+    const uri = row['Letterboxd URI'] || row['URI'] || '';
+    let rating = parseFloat(row['Rating'] || row['rating']);
+    if (isNaN(rating)) {
+      rating = ratingsMap.get(uri) || ratingsMap.get(keyWithYear) || ratingsMap.get(cleanName) || null;
+    }
 
-      let rating = parseFloat(row['Rating'] || row['rating']);
-      if (isNaN(rating)) {
-        rating = ratingsMap.get(uri) || ratingsMap.get(keyWithYear) || ratingsMap.get(cleanName) || null;
-      }
-
-      historicalWatchedCount++;
-      diary.push({
-        id: `hist_log_${idx + 1}_${Date.now()}`,
-        name,
-        year,
-        date,
-        monthYear,
-        dayOfWeek,
-        rating: rating || null,
-        decade: year ? `${Math.floor(year / 10) * 10}s` : 'N/A',
-        rewatch: false,
-        director: row['Director'] || '',
-        genre: row['Genres'] || row['Genre'] || '',
-        overview: row['Overview'] || '',
-        poster: null,
-        runtime: 115,
-        review: ''
-      });
+    watchedOnly.push({
+      id: `watched_${idx + 1}_${Date.now()}`,
+      name,
+      year,
+      watched: true,
+      rating: rating || null,
+      decade: year ? `${Math.floor(year / 10) * 10}s` : 'N/A',
+      director: row['Director'] || '',
+      genre: row['Genres'] || row['Genre'] || '',
+      overview: row['Overview'] || '',
+      poster: null
     });
-  }
+  });
 
   // Apply likes/films.csv
   const likedSet = new Set();
@@ -367,6 +346,12 @@ export async function processLetterboxdFiles(files, onProgress) {
       if (likedSet.has(`${clean}_${entry.year || ''}`) || likedSet.has(clean)) {
         entry.liked = true;
         likedCount++;
+      }
+    });
+    watchedOnly.forEach((entry) => {
+      const clean = (entry.name || '').trim().toLowerCase();
+      if (likedSet.has(`${clean}_${entry.year || ''}`) || likedSet.has(clean)) {
+        entry.liked = true;
       }
     });
   }
@@ -459,11 +444,12 @@ export async function processLetterboxdFiles(files, onProgress) {
 
   return {
     diary,
+    watchedOnly,
     watchlist,
     profile,
     stats: {
-      diaryCount: diary.length - historicalWatchedCount,
-      historicalWatchedCount,
+      diaryCount: diary.length,
+      historicalWatchedCount: watchedOnly.length,
       watchlistCount: watchlist.length,
       likedCount,
       hasProfile: Boolean(profile)

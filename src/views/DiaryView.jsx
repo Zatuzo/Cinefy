@@ -64,7 +64,7 @@ function formatMonthHeader(monthStr) {
   return `${MONTH_FULL[monthIdx] || month} ${year}`;
 }
 
-export default function DiaryView({ diary = [], onSelectMovie, onDeleteMovie }) {
+export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie, onDeleteMovie }) {
   // 1. View Mode Switcher: 'grid' (Default) | 'table'
   const [viewMode, setViewMode] = useState('grid');
 
@@ -302,8 +302,15 @@ export default function DiaryView({ diary = [], onSelectMovie, onDeleteMovie }) 
             <Film size={18} />
           </div>
           <div>
-            <div className="diary-stat-label">Total Logged</div>
-            <div className="diary-stat-value">{filteredMetrics.count} Films</div>
+            <div className="diary-stat-label">Diary Logs</div>
+            <div className="diary-stat-value">
+              {filteredMetrics.count} Films
+              {typeof totalWatchedCount === 'number' && totalWatchedCount > diary.length && (
+                <span style={{ fontSize: '12px', fontWeight: '500', color: 'var(--text-secondary)', marginLeft: '6px' }}>
+                  ({totalWatchedCount} Total Watched)
+                </span>
+              )}
+            </div>
           </div>
         </div>
 

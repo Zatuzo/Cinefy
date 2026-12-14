@@ -101,7 +101,15 @@ function formatMinutesCompact(mins) {
   return `${m}m`;
 }
 
-function RailExpandCard({ movie, onSelect, progressPct = null, progressLabel = null }) {
+function RailExpandCard({
+  movie,
+  onSelect,
+  progressPct = null,
+  remainingLabel = null,
+  isLandscape = false,
+  showSubtitleMeta = false,
+  rank = null
+}) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [meta, setMeta] = useState(null);
   const hoverTimerRef = useRef(null);
@@ -167,7 +175,7 @@ function RailExpandCard({ movie, onSelect, progressPct = null, progressLabel = n
 
   return (
     <div
-      className={`rail-expand-card${isExpanded ? ' is-expanded' : ''}`}
+      className={`rail-expand-card${isExpanded ? ' is-expanded' : ''}${isLandscape ? ' rail-expand-card--landscape' : ''}`}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onClick={() => {
@@ -199,11 +207,20 @@ function RailExpandCard({ movie, onSelect, progressPct = null, progressLabel = n
           />
         )}
 
+        {rank !== null && (
+          <span className="rail-rank-badge" aria-hidden="true">
+            {String(rank).padStart(2, '0')}
+          </span>
+        )}
+
         {progressPct !== null && (
           <>
             <div className="continue-watching-play-badge">
               <Play size={12} fill="currentColor" />
             </div>
+            {remainingLabel && (
+              <div className="continue-watching-remaining">{remainingLabel}</div>
+            )}
             <div className="continue-watching-progress-track">
               <div className="continue-watching-progress-fill" style={{ width: `${progressPct}%` }} />
             </div>
@@ -245,18 +262,13 @@ function RailExpandCard({ movie, onSelect, progressPct = null, progressLabel = n
         </div>
       </div>
       <div className="rail-expand-caption">{title}</div>
-      {progressLabel && (
-        <div
-          style={{
-            marginTop: '2px',
-            fontSize: '11px',
-            color: 'var(--text-muted)',
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis'
-          }}
-        >
-          {progressLabel}
+      {showSubtitleMeta && (year || userRating) && (
+        <div className="rail-expand-caption-sub">
+          {year && <span>{year}</span>}
+          {year && userRating && <span>•</span>}
+          {userRating && (
+            <span className="rail-expand-caption-rating">★ {Number(userRating).toFixed(1)}</span>
+          )}
         </div>
       )}
     </div>
@@ -266,6 +278,7 @@ function RailExpandCard({ movie, onSelect, progressPct = null, progressLabel = n
 export default function HomeView({
   diary = [],
   watchlist = [],
+  totalWatchedCount,
   libraryMode = 'demo',
   onOpenUpload,
   onLoadDemoProfile,
@@ -456,6 +469,7 @@ export default function HomeView({
 
     // If current calendar month has films, display current month pace; else display latest active month
     let paceMonthLabel = currentMonthName;
+    let paceYearMonth = currentYearMonth;
     let velocity = thisMonthFilms.length;
 
     if (velocity === 0 && sorted.length > 0 && sorted[0]?.date) {
@@ -466,15 +480,28 @@ export default function HomeView({
         const lMonthName = monthNames[lMonthIdx];
         if (lMonthName) {
           paceMonthLabel = lMonthName;
+          paceYearMonth = latestMonthStr;
           velocity = diary.filter(f => (f.date || f.Watched_Date || f.Date || '').startsWith(latestMonthStr)).length;
         }
       }
     }
 
+    // Previous month comparison for delta pill
+    const [pYear, pMonth] = paceYearMonth.split('-').map(Number);
+    const prevDate = new Date(pYear, pMonth - 2, 1);
+    const prevYearMonth = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+    const prevMonthCount = diary.filter(f => (f.date || f.Watched_Date || f.Date || '').startsWith(prevYearMonth)).length;
+    const monthDelta = velocity - prevMonthCount;
+    const monthDeltaLabel = monthDelta > 0
+      ? `+${monthDelta} vs last month`
+      : monthDelta < 0
+        ? `${monthDelta} vs last month`
+        : 'Same as last month';
+
     // Calculate overall library-wide average rating
     const ratedFilms = diary.filter(f => f.rating !== undefined && f.rating !== null && f.rating !== '');
     const avgRating = ratedFilms.length > 0
-      ? (ratedFilms.reduce((acc, f) => acc + Number(f.rating || f.Rating), 0) / ratedFilms.length).toFixed(1)
+      ? (ratedFilms.reduce((acc, f) => acc + Number(f.rating || f.Rating), 0) / ratedFilms.length).toFixed(2)
       : null;
 
     // Calculate library-wide top genres
@@ -493,7 +520,10 @@ export default function HomeView({
     return {
       monthName: paceMonthLabel,
       velocity,
+      monthDeltaLabel,
+      thisMonthCount: thisMonthFilms.length,
       avgRating,
+      ratedCount: ratedFilms.length,
       topGenre
     };
   }, [diary]);
@@ -554,16 +584,18 @@ export default function HomeView({
         const genreList = spotlightMeta?.genres || (rawGenre ? rawGenre.split(',').map(g => g.trim()).filter(g => g && g !== 'Cinema') : []);
         const runtime = spotlightMeta?.runtime || dailyFilm.runtime || dailyFilm.Runtime;
         const overview = spotlightMeta?.overview || dailyFilm.overview || dailyFilm.Overview;
+        const heroBgSrc = dailyBackdrop || filmPoster;
+        const isPosterFallback = !dailyBackdrop && Boolean(filmPoster);
 
         return (
           <div className="spotlight-card">
-            {/* Absolute Blurred Movie Backdrop / Still */}
-            {dailyBackdrop && (
+            {/* Cinematic Right-Anchored Movie Backdrop (or blurred poster fallback) */}
+            {heroBgSrc && (
               <img
-                src={dailyBackdrop}
+                src={heroBgSrc}
                 alt=""
                 aria-hidden="true"
-                className="spotlight-backdrop-bg"
+                className={`spotlight-backdrop-bg${isPosterFallback ? ' is-poster-fallback' : ''}`}
               />
             )}
 
@@ -697,10 +729,18 @@ export default function HomeView({
               <div className="spotlight-actions">
                 <button
                   className="btn-primary"
+                  onClick={() => onSelectMovie({ ...dailyFilm, ...spotlightMeta })}
+                >
+                  <Play size={15} fill="currentColor" />
+                  <span>Watch / Details</span>
+                </button>
+
+                <button
+                  className="btn-secondary"
                   onClick={() => onSelectMovie(dailyFilm)}
                 >
-                  <Plus size={15} strokeWidth={3} />
-                  <span>Log This Film</span>
+                  <Plus size={15} strokeWidth={2.5} />
+                  <span>Log Film</span>
                 </button>
 
                 <button
@@ -735,23 +775,30 @@ export default function HomeView({
         <div className="taste-ribbon">
           <div
             className="taste-ribbon-tile"
-            onClick={() => onNavigate('diary')}
+            style={{ cursor: 'pointer' }}
+            onClick={() => onNavigate('analytics')}
             role="button"
             tabIndex={0}
-            title={`View all ${monthlyMetrics.velocity} films logged in ${monthlyMetrics.monthName} in your Diary`}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigate('diary'); } }}
+            title={`View all ${monthlyMetrics.velocity} films logged in ${monthlyMetrics.monthName} in Analytics`}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigate('analytics'); } }}
           >
             <div className="taste-ribbon-icon-wrap" style={{ background: 'var(--accent-ruby-subtle)', color: 'var(--accent-ruby)' }}>
               <TrendingUp size={20} />
             </div>
             <div className="taste-ribbon-info">
               <div className="taste-ribbon-label">Monthly Pace ({monthlyMetrics.monthName})</div>
-              <div className="taste-ribbon-val">{monthlyMetrics.velocity} {monthlyMetrics.velocity === 1 ? 'Film' : 'Films'}</div>
+              <div className="taste-ribbon-val" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span>{monthlyMetrics.velocity} {monthlyMetrics.velocity === 1 ? 'Film' : 'Films'}</span>
+                <span style={{ fontSize: '11px', fontWeight: 600, padding: '2px 7px', borderRadius: '999px', background: 'rgba(255, 255, 255, 0.08)', color: 'var(--text-secondary)' }}>
+                  {monthlyMetrics.monthDeltaLabel}
+                </span>
+              </div>
             </div>
           </div>
 
           <div
             className="taste-ribbon-tile"
+            style={{ cursor: 'pointer' }}
             onClick={() => onNavigate('analytics')}
             role="button"
             tabIndex={0}
@@ -762,25 +809,38 @@ export default function HomeView({
               <Star size={20} fill="currentColor" />
             </div>
             <div className="taste-ribbon-info">
-              <div className="taste-ribbon-label">Average Score</div>
-              <div className="taste-ribbon-val">{monthlyMetrics.avgRating ? `★ ${monthlyMetrics.avgRating}` : 'Unrated'}</div>
+              <div className="taste-ribbon-label">All-Time Avg</div>
+              <div className="taste-ribbon-val" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span>{monthlyMetrics.avgRating ? `${monthlyMetrics.avgRating}★` : 'Unrated'}</span>
+                {monthlyMetrics.ratedCount > 0 && (
+                  <span style={{ fontSize: '11px', fontWeight: 600, padding: '2px 7px', borderRadius: '999px', background: 'rgba(255, 255, 255, 0.08)', color: 'var(--text-secondary)' }}>
+                    {monthlyMetrics.ratedCount} rated
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
           <div
             className="taste-ribbon-tile"
-            onClick={() => onNavigate('mixes')}
+            style={{ cursor: 'pointer' }}
+            onClick={() => onNavigate('analytics')}
             role="button"
             tabIndex={0}
-            title={`Explore tailored Cinema Mixes for ${monthlyMetrics.topGenre}`}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigate('mixes'); } }}
+            title={`Explore ${monthlyMetrics.topGenre} breakdown in Analytics`}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigate('analytics'); } }}
           >
             <div className="taste-ribbon-icon-wrap" style={{ background: 'var(--accent-cyan-subtle)', color: 'var(--accent-cyan)' }}>
               <Film size={20} />
             </div>
             <div className="taste-ribbon-info">
               <div className="taste-ribbon-label">Top Genre Focus</div>
-              <div className="taste-ribbon-val">{monthlyMetrics.topGenre}</div>
+              <div className="taste-ribbon-val" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span>{monthlyMetrics.topGenre}</span>
+                <span style={{ fontSize: '11px', fontWeight: 600, padding: '2px 7px', borderRadius: '999px', background: 'rgba(255, 255, 255, 0.08)', color: 'var(--text-secondary)' }}>
+                  {monthlyMetrics.thisMonthCount} this month
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -791,7 +851,9 @@ export default function HomeView({
         <div className="section-header">
           <div>
             <h2 className="section-title">Recently Logged</h2>
-            <p className="section-subtitle">Latest films added to your viewing diary.</p>
+            <p className="section-subtitle">
+              Latest films added to your viewing diary ({diary.length} Diary Logs{typeof totalWatchedCount === 'number' && totalWatchedCount > diary.length ? ` · ${totalWatchedCount} Total Watched` : ''}).
+            </p>
           </div>
           <button
             className="btn-secondary"
@@ -807,6 +869,7 @@ export default function HomeView({
             <RailExpandCard
               key={film.id || film.name}
               movie={film}
+              showSubtitleMeta
               onSelect={onSelectMovie}
             />
           ))}
@@ -825,17 +888,18 @@ export default function HomeView({
 
           <ScrollableRail>
             {continueWatchingItems.map((item) => {
-              const hasProgress = item.progressSeconds > 0 && item.durationSeconds > 0;
+              const totalSeconds = item.durationSeconds > 0
+                ? item.durationSeconds
+                : (item.runtime > 0 ? item.runtime * 60 : 0);
+              const hasProgress = item.progressSeconds > 0 && totalSeconds > 0;
               const pct = hasProgress
-                ? Math.min(100, Math.max(0, Math.round((item.progressSeconds / item.durationSeconds) * 100)))
+                ? Math.min(100, Math.max(0, Math.round((item.progressSeconds / totalSeconds) * 100)))
                 : 0;
               const pausedMins = Math.floor((item.progressSeconds || 0) / 60);
-              const totalMins = Math.floor((item.durationSeconds || 0) / 60);
+              const totalMins = Math.floor(totalSeconds / 60);
               const leftMins = totalMins > pausedMins ? totalMins - pausedMins : 0;
-              const progressLabel = pausedMins > 0
-                ? (leftMins > 0
-                    ? `Paused at ${formatMinutesCompact(pausedMins)} • ${formatMinutesCompact(leftMins)} left`
-                    : `Paused at ${formatMinutesCompact(pausedMins)}`)
+              const remainingLabel = leftMins > 0
+                ? `${formatMinutesCompact(leftMins)} left`
                 : null;
 
               return (
@@ -846,8 +910,9 @@ export default function HomeView({
                     tmdbId: item.id,
                     name: item.title
                   }}
+                  isLandscape
                   progressPct={pct}
-                  progressLabel={progressLabel}
+                  remainingLabel={remainingLabel}
                   onSelect={onSelectMovie}
                 />
               );
@@ -920,10 +985,11 @@ export default function HomeView({
           </div>
 
           <ScrollableRail>
-            {topRatedFilms.map(film => (
+            {topRatedFilms.map((film, idx) => (
               <RailExpandCard
                 key={film.id || film.name}
                 movie={film}
+                rank={idx + 1}
                 onSelect={onSelectMovie}
               />
             ))}

@@ -139,7 +139,13 @@ export default function App() {
         const parsed = JSON.parse(saved);
         if (parsed && Array.isArray(parsed) && parsed.length > 0) {
           return parsed
-            .filter((item) => item?.name && item.name.trim().toLowerCase() !== 'untitled')
+            .filter((item) => {
+              if (!item?.name || item.name.trim().toLowerCase() === 'untitled') return false;
+              if (typeof item.id === 'string' && item.id.startsWith('hist_log_') && (!item.date || item.monthYear === 'Undated')) {
+                return false;
+              }
+              return true;
+            })
             .map((item, idx) => {
             const rawRating = item.rating ?? item.Rating;
             const numRating = rawRating !== undefined && rawRating !== null && rawRating !== '' ? Number(rawRating) : undefined;
@@ -158,6 +164,22 @@ export default function App() {
       console.warn("Could not read diary from localStorage:", e);
     }
     return normalizeDemoDiary();
+  });
+
+  const [watchedCatalog, setWatchedCatalog] = useState(() => {
+    try {
+      if (localStorage.getItem('cinefy_library_mode') === 'empty') return [];
+      const saved = localStorage.getItem('cinefy_watched_catalog');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return Array.isArray(parsed)
+          ? parsed.filter((item) => item?.name && item.name.trim().toLowerCase() !== 'untitled')
+          : [];
+      }
+    } catch (e) {
+      console.warn("Could not read watchedCatalog from localStorage:", e);
+    }
+    return [];
   });
 
   const [watchlist, setWatchlist] = useState(() => {
@@ -595,6 +617,27 @@ export default function App() {
 
   useEffect(() => {
     try {
+      localStorage.setItem('cinefy_watched_catalog', JSON.stringify(watchedCatalog));
+    } catch (e) {
+      console.warn("Failed to persist watchedCatalog to localStorage:", e);
+    }
+  }, [watchedCatalog]);
+
+  const totalWatchedCount = useMemo(() => {
+    const seen = new Set();
+    for (const item of diary) {
+      const name = (item?.name || item?.title || item?.Name || '').trim().toLowerCase();
+      if (name) seen.add(`${name}_${item?.year || item?.Year || ''}`);
+    }
+    for (const item of watchedCatalog) {
+      const name = (item?.name || item?.title || item?.Name || '').trim().toLowerCase();
+      if (name) seen.add(`${name}_${item?.year || item?.Year || ''}`);
+    }
+    return seen.size;
+  }, [diary, watchedCatalog]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem('cinefy_library_mode', libraryMode);
     } catch (e) {
       console.warn("Failed to persist libraryMode to localStorage:", e);
@@ -722,12 +765,14 @@ export default function App() {
     }
   };
 
-  const handleDataLoaded = (newDiary, newWatchlist, importedProfile = null) => {
+  const handleDataLoaded = (newDiary, newWatchlist, importedProfile = null, newWatchedOnly = []) => {
     const cleanDiary = (newDiary || []).filter((e) => e?.name && e.name.trim().toLowerCase() !== 'untitled');
     const cleanWatchlist = (newWatchlist || []).filter((e) => e?.name && e.name.trim().toLowerCase() !== 'untitled');
+    const cleanWatched = (newWatchedOnly || []).filter((e) => e?.name && e.name.trim().toLowerCase() !== 'untitled');
     if (cleanDiary.length > 0) {
       setDiary(cleanDiary);
     }
+    setWatchedCatalog(cleanWatched);
     if (cleanWatchlist.length > 0) {
       setWatchlist(cleanWatchlist);
     }
@@ -767,12 +812,14 @@ export default function App() {
 
   const handleLoadDemoProfile = () => {
     setDiary(normalizeDemoDiary());
+    setWatchedCatalog([]);
     setWatchlist(userLibrary.watchlist || []);
     setLibraryMode('demo');
   };
 
   const handleClearLocalData = () => {
     setDiary([]);
+    setWatchedCatalog([]);
     setWatchlist([]);
     setLibraryMode('empty');
     try {
@@ -838,6 +885,7 @@ export default function App() {
             <HomeView
               diary={diary}
               watchlist={watchlist}
+              totalWatchedCount={totalWatchedCount}
               libraryMode={libraryMode}
               onOpenUpload={() => setIsUploadOpen(true)}
               onLoadDemoProfile={handleLoadDemoProfile}
@@ -851,6 +899,7 @@ export default function App() {
           {currentTab === 'diary' && (
             <DiaryView
               diary={diary}
+              totalWatchedCount={totalWatchedCount}
               onSelectMovie={handleOpenQuickLog}
               onDeleteMovie={handleDeleteFilm}
             />
@@ -866,7 +915,7 @@ export default function App() {
           {currentTab === 'watchlist' && (
             <WatchlistView
               watchlist={watchlist}
-              diary={diary}
+              diary={[...diary, ...watchedCatalog]}
               userId={user?.id}
               onSelectMovie={handleOpenQuickLog}
               onRemoveFromWatchlist={(film) => {
@@ -883,7 +932,7 @@ export default function App() {
 
           {currentTab === 'mixes' && (
             <MixesView
-              diary={diary}
+              diary={[...diary, ...watchedCatalog]}
               watchlist={watchlist}
               onSelectMovie={handleOpenQuickLog}
               activeMix={activeMix}

@@ -60,28 +60,34 @@
 
 .spotlight-backdrop-bg {
   position: absolute;
-  inset: 0;
-  width: 100%;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  width: 68%;
   height: 100%;
   object-fit: cover;
   object-position: center 20%;
-  filter: blur(24px);
-  transform: scale(1.12);
-  opacity: 0.2;
+  opacity: 0.65;
   pointer-events: none;
   z-index: 1;
   transition: opacity 0.5s ease;
+}
+
+.spotlight-backdrop-bg.is-poster-fallback {
+  filter: blur(22px);
+  transform: scale(1.12);
+  opacity: 0.35;
 }
 
 .spotlight-gradient-overlay {
   position: absolute;
   inset: 0;
   background: linear-gradient(
-    90deg, 
-    rgba(14, 19, 29, 0.97) 0%, 
-    rgba(14, 19, 29, 0.90) 42%, 
-    rgba(14, 19, 29, 0.50) 78%,
-    rgba(14, 19, 29, 0.20) 100%
+    90deg,
+    var(--bg-card) 32%,
+    rgba(15, 19, 28, 0.55) 68%,
+    rgba(15, 19, 28, 0.2) 100%
   );
   z-index: 2;
   pointer-events: none;
@@ -876,10 +882,75 @@
   text-overflow: ellipsis;
 }
 
+.rail-expand-caption-sub {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.rail-expand-caption-rating {
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.rail-expand-card--landscape {
+  width: 285px;
+}
+
+.rail-expand-card--landscape .rail-expand-media {
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+
+.rail-expand-card--landscape .rail-expand-poster {
+  opacity: 0;
+}
+
+.rail-expand-card--landscape .rail-expand-backdrop {
+  opacity: 1;
+}
+
+.continue-watching-remaining {
+  position: absolute;
+  right: 8px;
+  bottom: 10px;
+  z-index: 2;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(6, 9, 15, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+}
+
+.rail-rank-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 4px;
+  z-index: 2;
+  font-size: 32px;
+  font-weight: 900;
+  line-height: 0.9;
+  letter-spacing: -0.04em;
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 4px 14px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+}
+
 @media (hover: hover) {
   .rail-expand-card.is-expanded {
     width: 320px;
     z-index: 4;
+  }
+
+  .rail-expand-card--landscape.is-expanded {
+    width: 285px;
   }
 
   .rail-expand-card.is-expanded .rail-expand-media {
