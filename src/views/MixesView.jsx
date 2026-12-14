@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { buildCinemaMixes, populateMixDiscoveries } from '../services/mixEngine';
 import { classifyMovieVibe } from '../services/vibeClassifier';
+import { fetchMovieMetadataByName, getCachedMovieMetadata } from '../services/tmdb';
 import MovieCard from '../components/MovieCard';
 import PosterImage from '../components/PosterImage';
 import { Disc3, Sparkles, Dices, Hash, Check, Film, Clock, X } from 'lucide-react';
@@ -47,7 +48,7 @@ const rankCoFeatures = (opening, candidates) => {
   const openDir = getFilmDirector(opening).toLowerCase();
   const openDecade = getFilmDecade(opening);
   const openGenres = new Set(getFilmGenres(opening));
-  const openRuntime = Number(opening?.runtime || opening?.Runtime || 105);
+  const openRuntime = Number(opening?.runtime || opening?.Runtime || 0);
 
   return candidates
     .map((cand) => {
@@ -57,8 +58,9 @@ const rankCoFeatures = (opening, candidates) => {
       const candDir = getFilmDirector(cand).toLowerCase();
       const candDecade = getFilmDecade(cand);
       const candGenres = getFilmGenres(cand);
-      const candRuntime = Number(cand?.runtime || cand?.Runtime || 105);
-      const combinedRuntime = openRuntime + candRuntime;
+      const candRuntime = Number(cand?.runtime || cand?.Runtime || 0);
+      const hasRealRuntimes = openRuntime > 0 && candRuntime > 0;
+      const combinedRuntime = hasRealRuntimes ? openRuntime + candRuntime : 0;
 
       if (candVibe !== openVibe) {
         score += 4;
@@ -77,12 +79,14 @@ const rankCoFeatures = (opening, candidates) => {
         score += 2;
         reasons.push(sharedGenre);
       }
-      if (combinedRuntime >= 170 && combinedRuntime <= 240) {
-        score += 3;
-      } else if (combinedRuntime <= 270) {
-        score += 1.5;
+      if (hasRealRuntimes) {
+        if (combinedRuntime >= 170 && combinedRuntime <= 240) {
+          score += 3;
+        } else if (combinedRuntime <= 270) {
+          score += 1.5;
+        }
+        reasons.push(`${combinedRuntime}m total`);
       }
-      reasons.push(`${combinedRuntime}m total`);
 
       return {
         film: cand,
@@ -117,16 +121,88 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
     }
   }, [unwatchedWatchlist, openingKey]);
 
-  const openingFeature = useMemo(
-    () => unwatchedWatchlist.find((f, idx) => getFilmKey(f, idx) === openingKey) || unwatchedWatchlist[0] || null,
-    [unwatchedWatchlist, openingKey]
-  );
+  const [runtimeMap, setRuntimeMap] = useState({});
+
+  const openingFeature = useMemo(() => {
+    const base = unwatchedWatchlist.find((f, idx) => getFilmKey(f, idx) === openingKey) || unwatchedWatchlist[0] || null;
+    if (!base) return null;
+    const key = getFilmKey(base, 0);
+    return runtimeMap[key] && !(base.runtime || base.Runtime)
+      ? { ...base, runtime: runtimeMap[key] }
+      : base;
+  }, [unwatchedWatchlist, openingKey, runtimeMap]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const targets = [];
+    if (openingFeature) targets.push(openingFeature);
+    for (const item of unwatchedWatchlist.slice(0, 12)) {
+      if (!targets.includes(item)) targets.push(item);
+    }
+
+    const missing = targets.filter((f) => {
+      const key = getFilmKey(f, 0);
+      return !(f?.runtime || f?.Runtime) && !runtimeMap[key];
+    });
+    if (missing.length === 0) return undefined;
+
+    const cachedUpdates = {};
+    const toFetch = [];
+    for (const f of missing) {
+      const name = f?.name || f?.title || f?.Name;
+      const year = f?.year || f?.Year;
+      if (!name) continue;
+      const cached = getCachedMovieMetadata(name, year);
+      if (cached?.runtime) {
+        cachedUpdates[getFilmKey(f, 0)] = cached.runtime;
+      } else {
+        toFetch.push(f);
+      }
+    }
+    if (Object.keys(cachedUpdates).length > 0) {
+      setRuntimeMap((prev) => ({ ...prev, ...cachedUpdates }));
+    }
+    if (toFetch.length === 0) return undefined;
+
+    Promise.all(
+      toFetch.map(async (f) => {
+        const name = f?.name || f?.title || f?.Name;
+        const year = f?.year || f?.Year;
+        try {
+          const meta = await fetchMovieMetadataByName(name, year);
+          return meta?.runtime ? [getFilmKey(f, 0), meta.runtime] : null;
+        } catch {
+          return null;
+        }
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const fetched = {};
+      for (const entry of results) {
+        if (entry) fetched[entry[0]] = entry[1];
+      }
+      if (Object.keys(fetched).length > 0) {
+        setRuntimeMap((prev) => ({ ...prev, ...fetched }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [unwatchedWatchlist, openingFeature, runtimeMap]);
 
   const coFeatures = useMemo(() => {
     if (!openingFeature) return [];
-    const remaining = unwatchedWatchlist.filter((f, idx) => getFilmKey(f, idx) !== getFilmKey(openingFeature, 0));
+    const remaining = unwatchedWatchlist
+      .filter((f, idx) => getFilmKey(f, idx) !== getFilmKey(openingFeature, 0))
+      .map((f) => {
+        const key = getFilmKey(f, 0);
+        return runtimeMap[key] && !(f.runtime || f.Runtime)
+          ? { ...f, runtime: runtimeMap[key] }
+          : f;
+      });
     return rankCoFeatures(openingFeature, remaining);
-  }, [openingFeature, unwatchedWatchlist]);
+  }, [openingFeature, unwatchedWatchlist, runtimeMap]);
 
   const handleRandomizeOpening = () => {
     if (unwatchedWatchlist.length <= 1) return;

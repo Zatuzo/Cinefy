@@ -150,6 +150,13 @@ export function getCachedPosterUrl(name, year) {
   return initCacheMap().get(cacheKey)?.poster || null;
 }
 
+export function getCachedMovieMetadata(name, year) {
+  const sanitized = sanitizeTitle(name);
+  if (!sanitized) return null;
+  const cacheKey = `dossier_meta_${sanitized.toLowerCase()}_${year || ''}`;
+  return initCacheMap().get(cacheKey) || null;
+}
+
 export async function fetchMovieMetadataByName(name, year) {
   const sanitized = sanitizeTitle(name);
   if (!sanitized || !TMDB_API_KEY) {

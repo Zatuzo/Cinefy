@@ -360,8 +360,11 @@ async function generateRewindStoryCard({
 
   // 2. Taste Persona Card
   y += 34;
-  const auteurInfo = computeAuteurAndEra(films);
-  const personaInfo = deriveTastePersona(films, avgRating, auteurInfo);
+  const calculatedPersona = calculateCinematicPersona(films);
+  const personaInfo = {
+    title: calculatedPersona.name,
+    subtitle: calculatedPersona.description || calculatedPersona.tagline || `${films.length} curated screenings`
+  };
   const personaH = 134;
   roundRectPath(ctx, padX, y, contentW, personaH, 22);
   const pGrad = ctx.createLinearGradient(padX, y, padX + contentW, y + personaH);

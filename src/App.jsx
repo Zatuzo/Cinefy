@@ -5,6 +5,7 @@ import QuickLogModal from './components/QuickLogModal';
 import { markActiveSlotCompletedByFilm } from './services/rotationService';
 import UploadModal from './components/UploadModal';
 import { supabase, isSupabaseConfigured } from './services/supabaseClient';
+import { fetchMovieMetadataByName, getCachedMovieMetadata } from './services/tmdb';
 
 import HomeView from './views/HomeView';
 import DiaryView from './views/DiaryView';
@@ -651,6 +652,128 @@ export default function App() {
       console.warn("Failed to persist watchlist to localStorage:", e);
     }
   }, [watchlist]);
+
+  // Silent, throttled background TMDB metadata hydration
+  const hydratedKeysRef = useRef(new Set());
+  useEffect(() => {
+    let cancelled = false;
+
+    const getEntryName = (item) => (item?.name || item?.title || item?.Name || '').trim();
+    const getEntryYear = (item) => item?.year || item?.Year || '';
+    const getEntryKey = (item) => `${getEntryName(item).toLowerCase()}_${getEntryYear(item)}`;
+
+    const needsHydration = (item) => {
+      if (!getEntryName(item)) return false;
+      const hasGenre = Boolean(item?.genre || item?.Genre || (Array.isArray(item?.genres) && item.genres.length > 0));
+      const hasDirector = Boolean(item?.director || item?.Director);
+      const isDefaultRuntime = Number(item?.runtime ?? item?.Runtime) === 115 && !(item?.tmdbId || item?.tmdb_id);
+      return !hasGenre || !hasDirector || isDefaultRuntime;
+    };
+
+    const mergeMeta = (item, meta) => {
+      if (!meta) return item;
+      const resolvedYear = item.year || item.Year || meta.year;
+      const resolvedDecade = item.decade || item.Decade || (resolvedYear ? `${Math.floor(Number(resolvedYear) / 10) * 10}s` : undefined);
+      const currentRuntime = Number(item.runtime ?? item.Runtime);
+      const resolvedRuntime = (currentRuntime && currentRuntime !== 115) ? currentRuntime : (meta.runtime || item.runtime);
+      return {
+        ...item,
+        tmdbId: item.tmdbId || item.tmdb_id || meta.tmdbId || undefined,
+        genre: item.genre || item.Genre || meta.genre || 'Cinema',
+        genres: (Array.isArray(item.genres) && item.genres.length > 0) ? item.genres : (meta.genres || ['Cinema']),
+        director: item.director || item.Director || meta.director || '',
+        runtime: resolvedRuntime,
+        poster: item.poster || meta.poster || null,
+        backdrop: item.backdrop || meta.backdrop || null,
+        year: resolvedYear || item.year,
+        decade: resolvedDecade || item.decade
+      };
+    };
+
+    const applyUpdates = (updatesMap) => {
+      if (updatesMap.size === 0 || cancelled) return;
+      setDiary((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          const meta = updatesMap.get(getEntryKey(item));
+          if (!meta || !needsHydration(item)) return item;
+          changed = true;
+          return mergeMeta(item, meta);
+        });
+        return changed ? next : prev;
+      });
+      setWatchlist((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          const meta = updatesMap.get(getEntryKey(item));
+          if (!meta || !needsHydration(item)) return item;
+          changed = true;
+          return mergeMeta(item, meta);
+        });
+        return changed ? next : prev;
+      });
+    };
+
+    const candidates = new Map();
+    for (const item of [...diary, ...watchlist]) {
+      if (!needsHydration(item)) continue;
+      const key = getEntryKey(item);
+      if (!hydratedKeysRef.current.has(key) && !candidates.has(key)) {
+        candidates.set(key, { name: getEntryName(item), year: getEntryYear(item) });
+      }
+    }
+
+    if (candidates.size === 0) return undefined;
+
+    // 1. Resolve cached films in 0ms
+    const cachedUpdates = new Map();
+    const uncached = [];
+    for (const [key, info] of candidates.entries()) {
+      const cached = getCachedMovieMetadata(info.name, info.year);
+      if (cached) {
+        hydratedKeysRef.current.add(key);
+        cachedUpdates.set(key, cached);
+      } else {
+        uncached.push([key, info]);
+      }
+    }
+    if (cachedUpdates.size > 0) {
+      applyUpdates(cachedUpdates);
+    }
+
+    if (uncached.length === 0) return undefined;
+
+    // 2. Hydrate uncached films in batches of 5 with 600ms delay
+    (async () => {
+      const BATCH_SIZE = 5;
+      for (let i = 0; i < uncached.length; i += BATCH_SIZE) {
+        if (cancelled) break;
+        const batch = uncached.slice(i, i + BATCH_SIZE);
+        const batchUpdates = new Map();
+        await Promise.all(
+          batch.map(async ([key, info]) => {
+            hydratedKeysRef.current.add(key);
+            try {
+              const meta = await fetchMovieMetadataByName(info.name, info.year);
+              if (meta && (meta.tmdbId || meta.director || meta.genre)) {
+                batchUpdates.set(key, meta);
+              }
+            } catch {
+              // Ignore individual lookup failures
+            }
+          })
+        );
+        applyUpdates(batchUpdates);
+        if (i + BATCH_SIZE < uncached.length && !cancelled) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [diary, watchlist]);
 
   // CRUD: Save or Log Film (Supports both editing a specific screening AND logging new rewatches)
   const handleSaveFilm = (filmData, isEditing = false, entryIdToUpdate = null) => {

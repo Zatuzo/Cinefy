@@ -145,11 +145,14 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
   });
   const maxRatingCount = Math.max(...Object.values(ratingBuckets).map(b => b.length), 1);
 
+  const isDatedEntry = (f) => Boolean(f?.date) && f?.dayOfWeek !== 'N/A' && f?.Day_of_Week !== 'N/A' && f?.monthYear !== 'Undated' && f?.Month_Year !== 'Undated';
+
   // 2. Monthly Trend Distribution
   const monthGroups = {};
   filteredDiary.forEach(f => {
+    if (!isDatedEntry(f)) return;
     const my = f.monthYear || f.Month_Year || (f.date || '').slice(0, 7);
-    if (my && my.length === 7) {
+    if (my && my.length === 7 && my !== 'Undated') {
       if (!monthGroups[my]) monthGroups[my] = [];
       monthGroups[my].push(f);
     }
@@ -178,6 +181,7 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
   const dayGroups = {};
   DAY_ORDER.forEach(d => { dayGroups[d] = []; });
   filteredDiary.forEach(f => {
+    if (!isDatedEntry(f)) return;
     const day = f.dayOfWeek || f.Day_of_Week;
     if (day && dayGroups[day]) {
       dayGroups[day].push(f);
@@ -753,7 +757,7 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
             {sortedDecades.map(decade => {
               const films = decadeGroups[decade] || [];
               const count = films.length;
-              const pct = (count / maxDecadeCount) * 100;
+              const pct = count > 0 ? Math.max(6, (count / maxDecadeCount) * 100) : 0;
               const isHovered = hoveredDataPoint === `decade_${decade}`;
 
               return (
@@ -805,11 +809,16 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
 
           {/* Vertical Columns for Days of the Week */}
           <div style={{ display: 'flex', alignItems: 'flex-end', height: '150px', gap: '12px', paddingBottom: '24px', position: 'relative' }}>
-            {DAY_ORDER.map(day => {
+            {DAY_ORDER.map((day, dayIndex) => {
               const films = dayGroups[day] || [];
               const count = films.length;
               const pct = (count / maxDayCount) * 100;
               const isHovered = hoveredDataPoint === `day_${day}`;
+              const tooltipHorizontal = dayIndex === 0
+                ? { left: 0 }
+                : dayIndex === DAY_ORDER.length - 1
+                  ? { right: 0 }
+                  : { left: '50%', transform: 'translateX(-50%)' };
 
               return (
                 <div
@@ -832,7 +841,8 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                   {isHovered && count > 0 && (
                     <div style={{
                       position: 'absolute',
-                      top: '-32px',
+                      bottom: `${Math.min(Math.max(pct, 10) + 6, 82)}%`,
+                      ...tooltipHorizontal,
                       background: '#1c2433',
                       border: '1px solid var(--border-hover)',
                       color: '#ffffff',
@@ -841,6 +851,7 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                       fontSize: '11px',
                       fontWeight: '800',
                       whiteSpace: 'nowrap',
+                      pointerEvents: 'none',
                       zIndex: 10,
                       boxShadow: '0 6px 16px rgba(0,0,0,0.7)'
                     }}>
