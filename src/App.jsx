@@ -1,5 +1,5 @@
 // src/App.jsx
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import CinefyNavbar from './components/CinefyNavbar';
 import QuickLogModal from './components/QuickLogModal';
 import { markActiveSlotCompletedByFilm } from './services/rotationService';
