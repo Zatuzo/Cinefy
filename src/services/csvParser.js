@@ -490,11 +490,24 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
     enrichPromises.push(
       fetchMovieMetadataByName(diary[i].name, diary[i].year).then(meta => {
         if (meta) {
+          diary[i].tmdbId = meta.tmdbId || diary[i].tmdbId;
           diary[i].director = meta.director || diary[i].director;
+          diary[i].directors = (Array.isArray(meta.directors) && meta.directors.length > 0) ? meta.directors : diary[i].directors;
+          diary[i].directorCredits = meta.directorCredits || diary[i].directorCredits;
           diary[i].genre = meta.genre || diary[i].genre || 'Cinema';
+          diary[i].genres = (Array.isArray(meta.genres) && meta.genres.length > 0) ? meta.genres : diary[i].genres;
           diary[i].overview = meta.overview || diary[i].overview;
-          diary[i].poster = meta.poster;
+          diary[i].poster = meta.poster || diary[i].poster;
+          diary[i].backdrop = meta.backdrop || diary[i].backdrop;
           diary[i].runtime = meta.runtime || 115;
+          diary[i].voteAverage = meta.voteAverage;
+          diary[i].voteCount = meta.voteCount;
+          diary[i].originCountries = meta.originCountries;
+          diary[i].originCountry = meta.originCountry;
+          diary[i].productionCountries = meta.productionCountries;
+          diary[i].originalLanguage = meta.originalLanguage;
+          diary[i].spokenLanguages = meta.spokenLanguages;
+          diary[i].metaVersion = meta.metaVersion || 2;
         }
       }).catch(() => {})
     );

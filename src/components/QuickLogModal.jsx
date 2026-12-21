@@ -2369,30 +2369,47 @@ export default function QuickLogModal({
                               </button>
                             )}
                             <div style={{
-                              color: activeDisplayRating !== null && activeDisplayRating > 0 ? 'var(--accent-gold)' : 'var(--text-muted)',
-                              fontWeight: '800',
-                              fontSize: '12.5px',
                               display: 'flex',
-                              alignItems: 'center',
-                              gap: '3px'
+                              flexDirection: 'column',
+                              alignItems: 'flex-end',
+                              gap: '2px'
                             }}>
-                              <Star size={12} fill="currentColor" />
-                              <span>
-                                {activeDisplayRating !== null && activeDisplayRating > 0
-                                  ? `${Number(activeDisplayRating).toFixed(1)} / 5.0`
-                                  : 'Unrated'}
-                              </span>
+                              <div style={{
+                                color: activeDisplayRating !== null && activeDisplayRating > 0 ? 'var(--accent-gold)' : 'var(--text-muted)',
+                                fontWeight: '800',
+                                fontSize: '12.5px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '3px',
+                                whiteSpace: 'nowrap'
+                              }}>
+                                <Star size={12} fill="currentColor" />
+                                <span>
+                                  {activeDisplayRating !== null && activeDisplayRating > 0
+                                    ? `${Number(activeDisplayRating).toFixed(1)} / 5.0`
+                                    : 'Unrated'}
+                                </span>
+                              </div>
                               {(() => {
                                 const yourRating = rating !== null && rating > 0 ? Number(rating) : null;
                                 const rawTmdb = Number(filmVoteAverage) || 0;
-                                if (!yourRating || rawTmdb <= 0) return null;
+                                const votes = Number(filmVoteCount) || 0;
+                                if (!yourRating || rawTmdb <= 0 || votes < 1000) return null;
                                 const tmdbFive = rawTmdb > 5 ? rawTmdb / 2 : rawTmdb;
                                 const delta = yourRating - tmdbFive;
-                                const deltaColor = delta > 0.05 ? '#4ade80' : delta < -0.05 ? '#f87171' : 'var(--text-muted)';
-                                const deltaLabel = delta > 0.05 ? `+${delta.toFixed(2)}` : delta < -0.05 ? delta.toFixed(2) : '±0.00';
+                                const roundedDelta = Number(delta.toFixed(1));
+                                const deltaColor = roundedDelta > 0 ? '#4ade80' : roundedDelta < 0 ? '#f87171' : 'var(--text-muted)';
+                                const deltaStr = roundedDelta > 0
+                                  ? `+${roundedDelta.toFixed(1)}`
+                                  : roundedDelta < 0
+                                    ? `−${Math.abs(roundedDelta).toFixed(1)}`
+                                    : '0.0';
                                 return (
-                                  <span style={{ fontSize: '10.5px', fontWeight: '700', color: deltaColor }} title={`TMDb crowd: ${tmdbFive.toFixed(1)} stars`}>
-                                    {deltaLabel} vs crowd
+                                  <span
+                                    style={{ fontSize: '10.5px', fontWeight: '600', color: deltaColor, whiteSpace: 'nowrap', lineHeight: 1.2 }}
+                                    title={`TMDb crowd: ${tmdbFive.toFixed(1)}★ (${votes.toLocaleString()} votes)`}
+                                  >
+                                    vs TMDB {tmdbFive.toFixed(1)}★ ({deltaStr})
                                   </span>
                                 );
                               })()}

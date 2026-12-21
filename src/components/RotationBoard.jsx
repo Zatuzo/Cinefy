@@ -21,9 +21,20 @@ const RUNTIME_FILTERS = [
   { id: 'epic', label: '135m+' }
 ];
 
+function buildSyncCycle(watchlist) {
+  if (!Array.isArray(watchlist) || watchlist.length < 3) return null;
+  const picks = watchlist.slice(0, 3);
+  return {
+    id: `local-sync-${watchlist.length}`,
+    status: 'active',
+    slots: { 1: picks[0], 2: picks[1], 3: picks[2] },
+    completed_slots: {}
+  };
+}
+
 export default function RotationBoard({ userId, watchlist = [], diary = [], onSelectMovie, collapsed = false, headerAction = null }) {
-  const [cycle, setCycle] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [cycle, setCycle] = useState(() => buildSyncCycle(watchlist));
+  const [isLoading, setIsLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [rerollingSlots, setRerollingSlots] = useState({});
   const [togglingSlots, setTogglingSlots] = useState({});
@@ -32,18 +43,33 @@ export default function RotationBoard({ userId, watchlist = [], diary = [], onSe
   useEffect(() => {
     let mounted = true;
     async function load() {
-      setIsLoading(true);
-      const active = await getActiveCycle(userId, watchlist);
-      if (mounted) {
-        setCycle(active);
-        setIsLoading(false);
+      if (!Array.isArray(watchlist) || watchlist.length < 3) {
+        if (mounted) {
+          setCycle(null);
+          setIsLoading(false);
+        }
+        return;
+      }
+      setCycle((prev) => prev || buildSyncCycle(watchlist));
+      try {
+        let active = await getActiveCycle(userId, watchlist);
+        if (!active && watchlist.length >= 3) {
+          active = await generateRotation(userId, watchlist, { diary, runtimeFilter });
+        }
+        if (mounted && active) {
+          setCycle(active);
+        }
+      } catch {
+        if (mounted) setCycle((prev) => prev || buildSyncCycle(watchlist));
+      } finally {
+        if (mounted) setIsLoading(false);
       }
     }
     load();
     return () => {
       mounted = false;
     };
-  }, [userId]);
+  }, [userId, watchlist.length]);
 
   const handleStartCycle = async () => {
     setIsGenerating(true);

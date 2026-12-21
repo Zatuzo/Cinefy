@@ -1,11 +1,11 @@
 // src/views/MixesView.jsx
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { buildCinemaMixes, populateMixDiscoveries } from '../services/mixEngine';
 import { classifyMovieVibe } from '../services/vibeClassifier';
 import { fetchMovieMetadataByName, getCachedMovieMetadata } from '../services/tmdb';
 import MovieCard from '../components/MovieCard';
 import PosterImage from '../components/PosterImage';
-import { Disc3, Sparkles, Dices, Hash, Check, Film, Clock, X } from 'lucide-react';
+import { Disc3, Sparkles, Dices, Hash, Check, Film, Clock, X, Search, ChevronDown } from 'lucide-react';
 
 const MIX_GRADIENTS = [
   'linear-gradient(90deg, #FB3640, #ff5e66)',
@@ -116,6 +116,29 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
   const [selectedMixId, setSelectedMixId] = useState(initialActiveMix?.id || null);
   const [selectedCoIndex, setSelectedCoIndex] = useState(0);
   const [startTime, setStartTime] = useState(getDefaultStartTime);
+  const [isOpeningMenuOpen, setIsOpeningMenuOpen] = useState(false);
+  const [openingSearch, setOpeningSearch] = useState('');
+  const openingComboRef = useRef(null);
+  const openingSearchRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpeningMenuOpen) return undefined;
+    openingSearchRef.current?.focus();
+    const handleClickOutside = (e) => {
+      if (openingComboRef.current && !openingComboRef.current.contains(e.target)) {
+        setIsOpeningMenuOpen(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setIsOpeningMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [isOpeningMenuOpen]);
 
   const unwatchedWatchlist = useMemo(
     () => (watchlist || []).filter((item) => !item?.watched),
@@ -344,28 +367,82 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
         <div className="double-feature-controls">
           <input
             type="time"
-            className="double-feature-select"
+            className="double-feature-select double-feature-time-input"
             value={startTime}
             onChange={(e) => setStartTime(e.target.value)}
             aria-label="Double Feature Start Time"
-            style={{ width: '110px' }}
           />
-          <select
-            className="double-feature-select"
-            value={openingKey}
-            onChange={(e) => setOpeningKey(e.target.value)}
-            aria-label="Select Opening Feature"
-          >
-            {unwatchedWatchlist.map((film, idx) => {
-              const key = getFilmKey(film, idx);
-              const yr = film?.year || film?.Year;
-              return (
-                <option key={key} value={key}>
-                  {getFilmTitle(film)}{yr ? ` (${yr})` : ''}
-                </option>
-              );
-            })}
-          </select>
+          <div className="df-combobox" ref={openingComboRef}>
+            <button
+              type="button"
+              className="df-combobox-trigger"
+              onClick={() => {
+                setIsOpeningMenuOpen((prev) => !prev);
+                setOpeningSearch('');
+              }}
+              aria-haspopup="listbox"
+              aria-expanded={isOpeningMenuOpen}
+              aria-label="Select Opening Feature"
+            >
+              <span className="df-combobox-label">
+                {getFilmTitle(openingFeature)}{(openingFeature?.year || openingFeature?.Year) ? ` (${openingFeature.year || openingFeature.Year})` : ''}
+              </span>
+              <ChevronDown size={14} style={{ flexShrink: 0, opacity: 0.7 }} />
+            </button>
+            {isOpeningMenuOpen && (
+              <div className="df-combobox-popover">
+                <div className="df-combobox-search-wrap">
+                  <Search size={13} style={{ flexShrink: 0 }} />
+                  <input
+                    ref={openingSearchRef}
+                    type="text"
+                    className="df-combobox-search"
+                    placeholder="Search opening feature..."
+                    value={openingSearch}
+                    onChange={(e) => setOpeningSearch(e.target.value)}
+                  />
+                </div>
+                <div className="df-combobox-list" role="listbox">
+                  {(() => {
+                    const q = openingSearch.trim().toLowerCase();
+                    const matches = unwatchedWatchlist
+                      .map((film, idx) => ({ film, key: getFilmKey(film, idx) }))
+                      .filter(({ film }) => {
+                        if (!q) return true;
+                        const t = getFilmTitle(film).toLowerCase();
+                        const y = String(film?.year || film?.Year || '');
+                        return t.includes(q) || y.includes(q);
+                      });
+                    if (matches.length === 0) {
+                      return <div className="df-combobox-empty">No matching films</div>;
+                    }
+                    return matches.map(({ film, key }) => {
+                      const yr = film?.year || film?.Year;
+                      const isSel = key === openingKey;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          role="option"
+                          aria-selected={isSel}
+                          className={`df-combobox-option ${isSel ? 'is-selected' : ''}`}
+                          onClick={() => {
+                            setOpeningKey(key);
+                            setIsOpeningMenuOpen(false);
+                          }}
+                        >
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {getFilmTitle(film)}{yr ? ` (${yr})` : ''}
+                          </span>
+                          {isSel && <Check size={13} style={{ flexShrink: 0, color: 'var(--accent-ruby)' }} />}
+                        </button>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"

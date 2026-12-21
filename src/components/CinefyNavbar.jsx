@@ -439,23 +439,22 @@ export default function CinefyNavbar({
                     </span>
                     <button
                       type="button"
+                      title={selectedRegionObj ? `${selectedRegionObj.iso_3166_1} · ${selectedRegionObj.english_name}` : watchRegion}
                       onClick={() => setIsRegionOpen((prev) => !prev)}
                       style={{
-                        padding: '3px 8px',
+                        padding: '3px 10px',
                         borderRadius: '6px',
                         border: '1px solid rgba(255, 255, 255, 0.14)',
                         background: 'rgba(255, 255, 255, 0.06)',
                         color: '#fff',
                         fontSize: '11px',
-                        fontWeight: 600,
+                        fontWeight: 700,
                         cursor: 'pointer',
-                        maxWidth: '140px',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
+                        flexShrink: 0,
                         whiteSpace: 'nowrap'
                       }}
                     >
-                      {selectedRegionObj ? `${selectedRegionObj.iso_3166_1} · ${selectedRegionObj.english_name}` : watchRegion}
+                      {watchRegion}
                     </button>
                   </div>
                   <div style={{ fontSize: '10px', color: 'var(--text-muted)', opacity: 0.75 }}>

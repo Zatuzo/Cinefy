@@ -494,25 +494,6 @@ export default function WatchlistView({
 
   return (
     <div className="watchlist-view-container" style={{ width: '100%' }}>
-      <RotationBoard
-        userId={userId}
-        watchlist={watchlist}
-        onSelectMovie={onSelectMovie}
-        collapsed={!isCycleOpen}
-        headerAction={
-          <button
-            type="button"
-            className="btn-secondary rotation-collapse-btn"
-            onClick={handleToggleCycle}
-            aria-expanded={isCycleOpen}
-            title={isCycleOpen ? 'Collapse Screening Cycle' : 'Expand Screening Cycle'}
-          >
-            <span>Screening Cycle (3)</span>
-            <ChevronDown size={14} style={{ transform: isCycleOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease' }} />
-          </button>
-        }
-      />
-
       {/* 1. Header Bar */}
       <div className="diary-header-bar">
         <div>
@@ -570,7 +551,7 @@ export default function WatchlistView({
       </div>
 
       {/* 2. Condensed Single-Row Overview Stats Ribbon */}
-      <div className="diary-stats-ribbon" style={{ flexWrap: 'nowrap', overflowX: 'auto' }}>
+      <div className="diary-stats-ribbon">
         <div className="diary-stat-pill">
           <div className="diary-stat-icon" style={{ background: 'rgba(251, 54, 64, 0.12)', color: 'var(--accent-ruby)' }}>
             <Clock size={18} />
@@ -615,6 +596,26 @@ export default function WatchlistView({
           </div>
         )}
       </div>
+
+      <RotationBoard
+        userId={userId}
+        watchlist={watchlist}
+        diary={diary}
+        onSelectMovie={onSelectMovie}
+        collapsed={!isCycleOpen}
+        headerAction={
+          <button
+            type="button"
+            className="btn-secondary rotation-collapse-btn"
+            onClick={handleToggleCycle}
+            aria-expanded={isCycleOpen}
+            title={isCycleOpen ? 'Collapse Screening Cycle' : 'Expand Screening Cycle'}
+          >
+            <span>Screening Cycle (3)</span>
+            <ChevronDown size={14} style={{ transform: isCycleOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease' }} />
+          </button>
+        }
+      />
 
       {/* 3. Filter & Search Toolbar */}
       <div className="diary-toolbar">

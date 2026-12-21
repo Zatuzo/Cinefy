@@ -108,10 +108,8 @@ function RailExpandCard({
   remainingLabel = null,
   isLandscape = false,
   showSubtitleMeta = false,
-  rank = null,
   onDismiss = null
 }) {
-  const [isExpanded, setIsExpanded] = useState(false);
   const [meta, setMeta] = useState(null);
   const hoverTimerRef = useRef(null);
 
@@ -120,12 +118,15 @@ function RailExpandCard({
   const posterUrl = movie.poster || movie.posterUrl || (movie.poster_path ? `https://image.tmdb.org/t/p/w500${movie.poster_path}` : null);
   const rawBackdrop = movie.backdrop_path || movie.backdrop || movie.backdropUrl || meta?.backdrop || null;
   const backdropUrl = toW780Backdrop(rawBackdrop) || posterUrl;
-  const overview = movie.overview || meta?.overview || '';
-  const userRating = movie.rating || movie.Rating || null;
-  const tmdbRating = movie.voteAverage || movie.vote_average || meta?.voteAverage || null;
-  const displayRating = userRating
-    ? `★ ${Number(userRating).toFixed(1)}`
-    : (tmdbRating ? `★ ${Number(tmdbRating).toFixed(1)}` : null);
+  const runtimeVal = movie.runtime || movie.Runtime || meta?.runtime || null;
+  const rawGenre = movie.genre || movie.Genre || meta?.genre || '';
+  const primaryGenre = rawGenre
+    ? rawGenre.split(',').map((s) => s.trim()).filter((s) => s && s !== 'Cinema')[0]
+    : null;
+  const hoverMetaLine = [
+    runtimeVal ? formatMinutesCompact(Number(runtimeVal)) : null,
+    primaryGenre
+  ].filter(Boolean).join(' · ') || (year ? String(year) : null);
 
   useEffect(() => {
     return () => {
@@ -139,8 +140,7 @@ function RailExpandCard({
     }
     if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
     hoverTimerRef.current = setTimeout(async () => {
-      setIsExpanded(true);
-      if (!rawBackdrop && !meta) {
+      if (!meta && (!runtimeVal || !primaryGenre)) {
         try {
           const tmdbId = movie.tmdbId || movie.id;
           const fetched = tmdbId && Number.isFinite(Number(tmdbId))
@@ -151,7 +151,7 @@ function RailExpandCard({
           // ignore metadata fetch errors
         }
       }
-    }, 450);
+    }, 250);
   };
 
   const handleMouseLeave = () => {
@@ -159,7 +159,6 @@ function RailExpandCard({
       clearTimeout(hoverTimerRef.current);
       hoverTimerRef.current = null;
     }
-    setIsExpanded(false);
   };
 
   const buildPayload = (autoPlay = false) => ({
@@ -176,7 +175,7 @@ function RailExpandCard({
 
   return (
     <div
-      className={`rail-expand-card${isExpanded ? ' is-expanded' : ''}${isLandscape ? ' rail-expand-card--landscape' : ''}`}
+      className={`rail-expand-card${isLandscape ? ' rail-expand-card--landscape' : ''}`}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onClick={() => {
@@ -199,19 +198,13 @@ function RailExpandCard({
         <div className="rail-expand-poster">
           <PosterImage src={posterUrl} name={title} year={year} />
         </div>
-        {backdropUrl && (
+        {isLandscape && backdropUrl && (
           <img
             className="rail-expand-backdrop"
             src={backdropUrl}
             alt={title}
             loading="lazy"
           />
-        )}
-
-        {rank !== null && (
-          <span className="rail-rank-badge" aria-hidden="true">
-            {String(rank).padStart(2, '0')}
-          </span>
         )}
 
         {progressPct !== null && (
@@ -244,14 +237,9 @@ function RailExpandCard({
         )}
 
         <div className="rail-expand-overlay">
-          <div className="rail-expand-meta">
-            <span className="rail-expand-title">{title}</span>
-            <div className="rail-expand-sub">
-              {year && <span>{year}</span>}
-              {displayRating && <span className="rail-expand-rating">{displayRating}</span>}
-            </div>
-          </div>
-          {overview && <p className="rail-expand-overview">{overview}</p>}
+          {hoverMetaLine && (
+            <div className="rail-expand-meta-line">{hoverMetaLine}</div>
+          )}
           <div className="rail-expand-actions">
             <button
               type="button"
@@ -272,7 +260,7 @@ function RailExpandCard({
                 onSelect && onSelect(buildPayload(false));
               }}
             >
-              <span>Details / Log</span>
+              <span>Details</span>
             </button>
           </div>
         </div>
@@ -1040,11 +1028,10 @@ export default function HomeView({
           </div>
 
           <ScrollableRail>
-            {topRatedFilms.map((film, idx) => (
+            {topRatedFilms.map((film) => (
               <RailExpandCard
                 key={film.id || film.name}
                 movie={film}
-                rank={idx < 3 ? idx + 1 : null}
                 onSelect={onSelectMovie}
               />
             ))}

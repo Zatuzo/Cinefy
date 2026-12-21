@@ -286,36 +286,12 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
   return (
     <div className="diary-view-container">
       {/* 1. Diary Title Header */}
-      <div className="diary-header-bar">
+      <div className="diary-header-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
         <div>
           <h1 style={{ fontSize: '26px', fontWeight: '900', color: '#ffffff', letterSpacing: '-0.02em' }}>Film Diary</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '14px', marginTop: '3px' }}>
             Chronological viewing log.
           </p>
-        </div>
-      </div>
-
-      {/* 2. Slim Stats Bar + Jump to Month */}
-      <div className="diary-stats-ribbon" style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', fontSize: '13px', color: 'var(--text-secondary)' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-            <Film size={14} style={{ color: 'var(--accent-ruby)' }} />
-            <strong style={{ color: '#ffffff' }}>{filteredMetrics.count}</strong> films
-          </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-            <Clock size={14} style={{ color: 'var(--accent-cyan)' }} />
-            <strong style={{ color: '#ffffff' }}>{filteredMetrics.totalHours}h</strong>
-          </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-            <Star size={14} fill="currentColor" style={{ color: 'var(--accent-gold)' }} />
-            <strong style={{ color: '#ffffff' }}>{filteredMetrics.avgRating}</strong> avg
-          </span>
-          {filteredMetrics.topGenre && (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <Layers size={14} style={{ color: '#a855f7' }} />
-              {filteredMetrics.topGenre}
-            </span>
-          )}
         </div>
 
         {availableMonths.length > 1 && (
@@ -332,13 +308,35 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
                 }, 60);
               }
             }}
-            style={{ height: '34px', fontSize: '12.5px', minWidth: '165px' }}
+            style={{ width: 'auto', minWidth: '175px', minHeight: '36px', lineHeight: 1.4, padding: '8px 32px 8px 12px', fontSize: '12.5px', flexShrink: 0 }}
           >
             <option value="ALL">Jump to month…</option>
             {availableMonths.map(m => (
               <option key={m} value={m}>{formatMonthHeader(m)}</option>
             ))}
           </select>
+        )}
+      </div>
+
+      {/* 2. Slim Stats Bar */}
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px 18px', marginBottom: '18px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}>
+          <Film size={14} style={{ color: 'var(--accent-ruby)', flexShrink: 0 }} />
+          <strong style={{ color: '#ffffff' }}>{filteredMetrics.count}</strong> films
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}>
+          <Clock size={14} style={{ color: 'var(--accent-cyan)', flexShrink: 0 }} />
+          <strong style={{ color: '#ffffff' }}>{filteredMetrics.totalHours}h</strong>
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}>
+          <Star size={14} fill="currentColor" style={{ color: 'var(--accent-gold)', flexShrink: 0 }} />
+          <strong style={{ color: '#ffffff' }}>{filteredMetrics.avgRating}</strong> avg
+        </span>
+        {filteredMetrics.topGenre && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}>
+            <Layers size={14} style={{ color: '#a855f7', flexShrink: 0 }} />
+            {filteredMetrics.topGenre}
+          </span>
         )}
       </div>
 

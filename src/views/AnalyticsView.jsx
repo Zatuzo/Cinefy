@@ -90,15 +90,22 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
     });
   }, [diary, timeRange]);
 
-  // Deduped union of watched catalog + diary (diary wins on duplicates).
-  // Drives all taste stats; time charts below stay strictly on dated diary entries.
-  const tasteScope = useMemo(
+  // Two explicit, single-source-of-truth arrays:
+  // 1. uniqueWatchedFilms: deduplicated union of watchedCatalog + diary (diary wins on duplicates)
+  //    Drives Decades, Genres, Rating Curve, 5★ count, Mean Rating, Burn-Down, Top Directors, Countries/Languages, You vs TMDB, Persona.
+  const uniqueWatchedFilms = useMemo(
     () => buildTasteScope(watchedCatalog, diary),
     [watchedCatalog, diary]
   );
+  // 2. diaryScreenings: dated diary entries only (drives Activity Trend, Weekly Rhythm, heatmap, Total Screenings).
+  const diaryScreenings = useMemo(
+    () => diary.filter(f => Boolean(f?.date || f?.Watched_Date || f?.Date) && f?.monthYear !== 'Undated' && f?.Month_Year !== 'Undated'),
+    [diary]
+  );
+  const tasteScope = uniqueWatchedFilms;
 
   // Shared taste-persona engine (also used by Rewind/Wrapped surfaces)
-  const persona = useMemo(() => getTastePersona(tasteScope), [tasteScope]);
+  const persona = useMemo(() => getTastePersona(uniqueWatchedFilms), [uniqueWatchedFilms]);
 
   // Distinct month coverage of dated diary entries — used to hide redundant timeframe pills
   const distinctDiaryMonths = useMemo(() => {
@@ -142,14 +149,14 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
     setDrillDown(prev => ({ ...prev, isOpen: false }));
   };
 
-  // KPI Calculations
-  const totalCount = filteredDiary.length;
+  // KPI Calculations (Total Screenings & Watch Time from filteredDiary; Mean Rating & 5★ from uniqueWatchedFilms)
+  const totalCount = diaryScreenings.length;
   const totalMinutes = filteredDiary.reduce((acc, f) => acc + (f.runtime || f.Runtime || 110), 0);
   const totalHours = (totalMinutes / 60).toFixed(1);
-  const ratingsList = filteredDiary.filter(f => f.rating || f.Rating).map(f => Number(f.rating || f.Rating));
+  const ratingsList = uniqueWatchedFilms.filter(f => f.rating || f.Rating).map(f => Number(f.rating || f.Rating));
   const meanRating = ratingsList.length > 0 ? (ratingsList.reduce((a, b) => a + b, 0) / ratingsList.length).toFixed(2) : 'N/A';
   const numericMean = ratingsList.length > 0 ? ratingsList.reduce((a, b) => a + b, 0) / ratingsList.length : 0;
-  const perfect5Count = filteredDiary.filter(f => Number(f.rating || f.Rating) === 5).length;
+  const perfect5Count = uniqueWatchedFilms.filter(f => Number(f.rating || f.Rating) === 5).length;
 
   // 1. Star Rating Distribution (0.5 to 5.0)
   const ratingBuckets = {
@@ -216,10 +223,10 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
 
   // 5. Top Directors Leaderboard
   const directorMap = {};
-  tasteScope.forEach(f => {
+  uniqueWatchedFilms.forEach(f => {
     const dirs = Array.isArray(f.directors) && f.directors.length > 0
       ? f.directors
-      : (f.director || f.Director || '').split(',').map(d => d.trim());
+      : (f.director || f.Director || '').split(',').map(s => s.trim()).filter(Boolean);
     dirs.forEach(d => {
       if (d && d !== 'Auteur' && d !== 'Unknown Director' && d !== 'Unknown') {
         if (!directorMap[d]) directorMap[d] = [];
@@ -337,11 +344,11 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
       .slice(0, 8);
   }, [diary]);
 
-  // 9. Watchlist Burn-Down Velocity
+  // 9. Watchlist Burn-Down Velocity (uses uniqueWatchedFilms — never double-counts rewatches)
   const burnDownData = useMemo(() => {
     const buildStats = (extractKeys) => {
       const map = {};
-      diary.forEach(f => {
+      uniqueWatchedFilms.forEach(f => {
         extractKeys(f).forEach(k => {
           if (!map[k]) map[k] = { name: k, watched: 0, remaining: 0 };
           map[k].watched += 1;
@@ -385,7 +392,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
     });
 
     return { genres, decades };
-  }, [diary, watchlist]);
+  }, [uniqueWatchedFilms, watchlist]);
 
   // 10. Average rating per decade (taste scope)
   const decadeAvgRating = {};
@@ -531,7 +538,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
     ? rewatchShifts
     : rewatchShifts.filter(item => item.delta !== 0);
 
-  if (diary.length === 0) {
+  if (uniqueWatchedFilms.length === 0 && diaryScreenings.length === 0) {
     return (
       <div style={{ textAlign: 'center', padding: '56px 20px', background: '#141a24', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)' }}>
         <BarChart2 size={32} color="var(--text-muted)" style={{ marginBottom: '10px' }} />
@@ -559,7 +566,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
         <div>
           <h1 style={{ fontSize: '26px', fontWeight: '900', letterSpacing: '-0.02em' }}>Taste Analytics</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '14px', marginTop: '4px' }}>
-            {tasteScope.length} watched · {diary.length} diary {diary.length === 1 ? 'entry' : 'entries'} — viewing habits and cinema intelligence.
+            {uniqueWatchedFilms.length} films · {diaryScreenings.length} screenings — viewing habits and cinema intelligence.
           </p>
         </div>
 
@@ -708,7 +715,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
           {/* Mean Rating KPI */}
           <div
             className="kpi-tile"
-            onClick={() => openDrillDown('Rated Screenings', `All rated films sorted by score`, [...filteredDiary.filter(f => f.rating || f.Rating)].sort((a, b) => Number(b.rating || b.Rating) - Number(a.rating || a.Rating)))}
+            onClick={() => openDrillDown('Rated Films', `All rated unique films sorted by score`, [...uniqueWatchedFilms.filter(f => f.rating || f.Rating)].sort((a, b) => Number(b.rating || b.Rating) - Number(a.rating || a.Rating)))}
             style={{ cursor: 'pointer', transition: 'border-color var(--transition-fast), transform var(--transition-fast)' }}
             onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--accent-gold)'; e.currentTarget.style.transform = 'translateY(-2px)'; }}
             onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; e.currentTarget.style.transform = 'translateY(0)'; }}
@@ -720,7 +727,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
           {/* 5-Star Masterpieces KPI */}
           <div
             className="kpi-tile"
-            onClick={() => openDrillDown('5-Star Masterpieces', 'Perfect ★ 5.0 Score', filteredDiary.filter(f => Number(f.rating || f.Rating) === 5))}
+            onClick={() => openDrillDown('5-Star Masterpieces', 'Perfect ★ 5.0 Score', uniqueWatchedFilms.filter(f => Number(f.rating || f.Rating) === 5))}
             style={{ cursor: 'pointer', transition: 'border-color var(--transition-fast), transform var(--transition-fast)' }}
             onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--accent-gold)'; e.currentTarget.style.transform = 'translateY(-2px)'; }}
             onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; e.currentTarget.style.transform = 'translateY(0)'; }}

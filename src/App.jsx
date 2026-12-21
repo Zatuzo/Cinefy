@@ -5,7 +5,7 @@ import QuickLogModal from './components/QuickLogModal';
 import { markActiveSlotCompletedByFilm } from './services/rotationService';
 import UploadModal from './components/UploadModal';
 import { supabase, isSupabaseConfigured } from './services/supabaseClient';
-import { fetchMovieMetadataByName, getCachedMovieMetadata } from './services/tmdb';
+import { fetchMovieMetadataByName, getCachedMovieMetadata, META_VERSION } from './services/tmdb';
 import { COLLECTION_KEYS, loadCollection, persistCollection, clearCollection } from './utils/storage';
 import { downloadLetterboxdCsv } from './utils/exportLetterboxd';
 
@@ -779,9 +779,14 @@ export default function App() {
     const needsHydration = (item) => {
       if (!getEntryName(item)) return false;
       const hasGenre = Boolean(item?.genre || item?.Genre || (Array.isArray(item?.genres) && item.genres.length > 0));
-      const hasDirector = Boolean(item?.director || item?.Director);
+      const hasDirector = Boolean(item?.director || item?.Director || (Array.isArray(item?.directors) && item.directors.length > 0));
       const isDefaultRuntime = Number(item?.runtime ?? item?.Runtime) === 115 && !(item?.tmdbId || item?.tmdb_id);
-      return !hasGenre || !hasDirector || isDefaultRuntime;
+      const needsMetaV2 = (item?.metaVersion || 0) < META_VERSION
+        || item?.voteAverage === undefined
+        || item?.voteCount === undefined
+        || !Array.isArray(item?.originCountries)
+        || !item?.originalLanguage;
+      return !hasGenre || !hasDirector || isDefaultRuntime || needsMetaV2;
     };
 
     const mergeMeta = (item, meta) => {
@@ -790,19 +795,26 @@ export default function App() {
       const resolvedDecade = item.decade || item.Decade || (resolvedYear ? `${Math.floor(Number(resolvedYear) / 10) * 10}s` : undefined);
       const currentRuntime = Number(item.runtime ?? item.Runtime);
       const resolvedRuntime = (currentRuntime && currentRuntime !== 115) ? currentRuntime : (meta.runtime || item.runtime);
+      const existingDirs = Array.isArray(item.directors) && item.directors.length > 0 ? item.directors : [];
+      const metaDirs = Array.isArray(meta.directors) && meta.directors.length > 0 ? meta.directors : [];
+      const resolvedDirectors = metaDirs.length > existingDirs.length ? metaDirs : (existingDirs.length > 0 ? existingDirs : undefined);
+      const resolvedDirector = resolvedDirectors ? resolvedDirectors.join(', ') : (item.director || item.Director || meta.director || '');
       const next = {
         ...item,
         tmdbId: item.tmdbId || item.tmdb_id || meta.tmdbId || undefined,
         genre: item.genre || item.Genre || meta.genre || 'Cinema',
         genres: (Array.isArray(item.genres) && item.genres.length > 0) ? item.genres : (meta.genres || ['Cinema']),
-        director: item.director || item.Director || meta.director || '',
-        directors: (Array.isArray(item.directors) && item.directors.length > 0) ? item.directors : (meta.directors || undefined),
-        directorCredits: (Array.isArray(item.directorCredits) && item.directorCredits.length > 0) ? item.directorCredits : (meta.directorCredits || undefined),
+        director: resolvedDirector,
+        directors: resolvedDirectors,
+        directorCredits: (Array.isArray(item.directorCredits) && item.directorCredits.length >= (meta.directorCredits?.length || 0)) ? item.directorCredits : (meta.directorCredits || undefined),
         productionCountries: (Array.isArray(item.productionCountries) && item.productionCountries.length > 0) ? item.productionCountries : (meta.productionCountries || undefined),
+        originCountries: (Array.isArray(item.originCountries) && item.originCountries.length > 0) ? item.originCountries : (Array.isArray(meta.originCountries) ? meta.originCountries : (meta.originCountry ? [meta.originCountry] : undefined)),
         originCountry: item.originCountry || meta.originCountry || undefined,
         originalLanguage: item.originalLanguage || meta.originalLanguage || undefined,
         spokenLanguages: (Array.isArray(item.spokenLanguages) && item.spokenLanguages.length > 0) ? item.spokenLanguages : (meta.spokenLanguages || undefined),
-        voteAverage: item.voteAverage || item.vote_average || meta.voteAverage || undefined,
+        voteAverage: item.voteAverage ?? item.vote_average ?? meta.voteAverage,
+        voteCount: item.voteCount ?? item.vote_count ?? meta.voteCount,
+        metaVersion: META_VERSION,
         runtime: resolvedRuntime,
         poster: item.poster || meta.poster || null,
         backdrop: item.backdrop || meta.backdrop || null,
@@ -1045,7 +1057,9 @@ export default function App() {
     if (cleanDiary.length > 0) {
       setDiary(cleanDiary);
     }
-    setWatchedCatalog(cleanWatched);
+    if (cleanWatched.length > 0) {
+      setWatchedCatalog(cleanWatched);
+    }
     if (cleanWatchlist.length > 0) {
       setWatchlist(cleanWatchlist);
     }

@@ -179,16 +179,18 @@ function mapDirectorCredits(crew) {
     }));
 }
 
+export const META_VERSION = 2;
+
 export async function fetchMovieMetadataByName(name, year) {
   const sanitized = sanitizeTitle(name);
   if (!sanitized || !TMDB_API_KEY) {
-    return { director: '', directors: [], directorCredits: [], genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [], productionCountries: [], originCountry: '', originalLanguage: '', spokenLanguages: [] };
+    return { director: '', directors: [], directorCredits: [], genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [], productionCountries: [], originCountries: [], originCountry: '', originalLanguage: '', spokenLanguages: [], metaVersion: META_VERSION };
   }
 
   const cleanName = sanitized.toLowerCase();
   const cacheKey = `dossier_meta_${cleanName}_${year || ''}`;
   const cache = getCache();
-  if (cache[cacheKey]) return cache[cacheKey];
+  if (cache[cacheKey] && (cache[cacheKey].metaVersion || 0) >= META_VERSION) return cache[cacheKey];
 
   if (inFlightMetadata.has(cacheKey)) {
     return inFlightMetadata.get(cacheKey);
@@ -250,9 +252,11 @@ export async function fetchMovieMetadataByName(name, year) {
         voteCount,
         cast,
         productionCountries: mapProductionCountries(detailData.production_countries),
-        originCountry: detailData.origin_country || mapProductionCountries(detailData.production_countries)[0] || '',
+        originCountries: Array.isArray(detailData.origin_country) ? detailData.origin_country : (detailData.origin_country ? [detailData.origin_country] : []),
+        originCountry: Array.isArray(detailData.origin_country) ? (detailData.origin_country[0] || mapProductionCountries(detailData.production_countries)[0] || '') : (detailData.origin_country || mapProductionCountries(detailData.production_countries)[0] || ''),
         originalLanguage: detailData.original_language || '',
-        spokenLanguages: mapSpokenLanguages(detailData.spoken_languages)
+        spokenLanguages: mapSpokenLanguages(detailData.spoken_languages),
+        metaVersion: META_VERSION
       };
 
       cache[cacheKey] = result;
@@ -316,9 +320,11 @@ export async function fetchMovieDetailsById(tmdbId) {
       voteCount: detailData.vote_count || 0,
       cast,
       productionCountries: mapProductionCountries(detailData.production_countries),
-      originCountry: detailData.origin_country || mapProductionCountries(detailData.production_countries)[0] || '',
+      originCountries: Array.isArray(detailData.origin_country) ? detailData.origin_country : (detailData.origin_country ? [detailData.origin_country] : []),
+      originCountry: Array.isArray(detailData.origin_country) ? (detailData.origin_country[0] || mapProductionCountries(detailData.production_countries)[0] || '') : (detailData.origin_country || mapProductionCountries(detailData.production_countries)[0] || ''),
       originalLanguage: detailData.original_language || '',
-      spokenLanguages: mapSpokenLanguages(detailData.spoken_languages)
+      spokenLanguages: mapSpokenLanguages(detailData.spoken_languages),
+      metaVersion: META_VERSION
     };
 
     cache[cacheKey] = result;
@@ -364,22 +370,12 @@ export function getSavedWatchRegion(supportedCodes = null) {
       if (normalized && normalized !== raw) {
         localStorage.setItem('cinefy_region', normalized);
       }
-      if (normalized) return normalized;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  try {
-    const lang = typeof navigator !== 'undefined' ? (navigator.language || '') : '';
-    const match = lang.match(/[-_]([A-Za-z]{2})$/);
-    if (match) {
-      const localeRegion = normalizeWatchRegion(match[1]);
-      if (!supportedCodes || supportedCodes.includes(localeRegion)) {
-        return localeRegion;
+      if (normalized && (!supportedCodes || supportedCodes.includes(normalized))) {
+        return normalized;
       }
     }
   } catch {
-    // ignore
+    // ignore storage errors
   }
   return 'ID';
 }
