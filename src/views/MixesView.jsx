@@ -353,7 +353,9 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
     const endMins = (startMins + Math.round(totalMins)) % (24 * 60);
     const endHour = Math.floor(endMins / 60);
     const endMin = endMins % 60;
-    const endLabel = `${String(endHour).padStart(2, '0')}:${String(endMin).padStart(2, '0')}`;
+    const endDate = new Date();
+    endDate.setHours(endHour, endMin, 0, 0);
+    const endLabel = endDate.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
     return { totalMins: Math.round(totalMins), endLabel };
   }, [openingFeature, coFeatures, selectedCoIndex, startTime]);
 

@@ -872,7 +872,8 @@ export default function QuickLogModal({
   const activeDisplayRating = hoverRating !== null ? hoverRating : rating;
   const filmTitle = enrichedData?.title || sanitizeTitle(selectedMovie?.title || selectedMovie?.name || selectedMovie?.Name);
   const filmYear = enrichedData?.year || selectedMovie?.year || selectedMovie?.Year;
-  const filmPoster = enrichedData?.poster || selectedMovie?.posterUrl || selectedMovie?.poster || selectedMovie?.Poster;
+  const filmPoster = enrichedData?.poster || selectedMovie?.posterUrl || selectedMovie?.poster || selectedMovie?.Poster
+    || (selectedMovie?.poster_path ? `${TMDB_IMAGE_BASE}${selectedMovie.poster_path}` : null);
   const filmBackdrop = enrichedData?.backdrop || selectedMovie?.backdropUrl || selectedMovie?.backdrop;
   const filmDirector = enrichedData?.director || selectedMovie?.director || selectedMovie?.Director;
   const filmDirectorId = enrichedData?.directorId || selectedMovie?.directorId || null;
@@ -1372,10 +1373,10 @@ export default function QuickLogModal({
                 {/* 1. Hero Backdrop Header */}
                 <div style={{
                   position: 'relative',
-                  height: '220px',
+                  height: isPlaying ? '0px' : '220px',
                   width: '100%',
                   overflow: 'hidden',
-                  marginTop: '-56px',
+                  marginTop: isPlaying ? '0px' : '-56px',
                   background: 'linear-gradient(180deg, #182234 0%, #0d121c 100%)'
                 }}>
                   {!isPlaying && filmBackdrop && (
@@ -1412,7 +1413,7 @@ export default function QuickLogModal({
                 {/* 2. Main 3-Column Dossier Content */}
                 <div style={{
                   padding: '0 32px 32px 32px',
-                  marginTop: '-72px',
+                  marginTop: isPlaying ? '12px' : '-72px',
                   position: 'relative',
                   zIndex: 10
                 }}>
@@ -1429,7 +1430,7 @@ export default function QuickLogModal({
                       </div>
                     )}
                     {isPlaying && filmTmdbId && (
-                      <div className="vidy-player-container">
+                      <div className="vidy-player-container" style={{ gridColumn: '1 / -1' }}>
                         <iframe
                           src={`https://www.vidy.st/movie/${filmTmdbId}?color=F43F5E&autoplay=true&progress=${savedSeconds}`}
                           allow="encrypted-media; autoplay *; fullscreen *"
