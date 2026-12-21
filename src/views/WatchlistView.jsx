@@ -27,9 +27,23 @@ import { classifyMovieVibe } from '../services/vibeClassifier';
 const QUICK_CHIPS = [
   { id: 'quick_watch', label: 'Quick Watch (< 100m)' },
   { id: '90s_00s', label: '90s–00s' },
-  { id: 'classic', label: 'Classic (< 1980)' },
-  { id: 'unlogged', label: 'Unrated / Unlogged' }
+  { id: 'classic', label: 'Classic (< 1980)' }
 ];
+
+const VIBE_OPTIONS = ['kinetic', 'uncanny', 'warm'];
+const VIBE_REASONS = {
+  kinetic: 'Matched high-tempo genres or action/thriller keywords.',
+  uncanny: 'Matched mystery, sci-fi, horror, or surreal cues.',
+  warm: 'Matched drama, romance, comedy, or humanist tone.'
+};
+
+function hasStreamingProvider(film) {
+  return Boolean(
+    (Array.isArray(film?.providers) && film.providers.length > 0) ||
+    (Array.isArray(film?.watchProviders) && film.watchProviders.length > 0) ||
+    (film?.streaming && (Array.isArray(film.streaming) ? film.streaming.length > 0 : Boolean(film.streaming)))
+  );
+}
 
 // Parse a watchlist "date added" value (ISO date, datetime, or epoch ms) into epoch ms
 function parseQueuedDate(value) {
@@ -94,7 +108,8 @@ export default function WatchlistView({
   userId,
   onSelectMovie, 
   onRemoveFromWatchlist,
-  onQuickLog 
+  onQuickLog,
+  preset = null
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGenre, setSelectedGenre] = useState('ALL');
@@ -105,6 +120,31 @@ export default function WatchlistView({
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(60);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState(null);
+  const [vibeOverrides, setVibeOverrides] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('cinefy_vibe_overrides') || '{}') || {};
+    } catch {
+      return {};
+    }
+  });
+  const [editingVibeKey, setEditingVibeKey] = useState(null);
+
+  const getFilmVibe = (film) => {
+    const key = getFilmKey(film);
+    return vibeOverrides[key] || classifyMovieVibe(film);
+  };
+
+  const handleSetVibeOverride = (film, vibe) => {
+    const key = getFilmKey(film);
+    setVibeOverrides((prev) => {
+      const next = { ...prev, [key]: vibe };
+      try {
+        localStorage.setItem('cinefy_vibe_overrides', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    setEditingVibeKey(null);
+  };
 
   // 3-Movie Screening Cycle collapse state (persisted; defaults collapsed for large queues)
   const [isCycleOpen, setIsCycleOpen] = useState(() => {
@@ -142,6 +182,13 @@ export default function WatchlistView({
     const timer = setTimeout(() => setConfirmDeleteKey(null), 3000);
     return () => clearTimeout(timer);
   }, [confirmDeleteKey]);
+
+  // Apply one-shot filter preset (e.g. from Analytics Burn-Down navigation)
+  useEffect(() => {
+    if (!preset) return;
+    if (preset.genre && preset.genre !== 'ALL') setSelectedGenre(preset.genre);
+    if (preset.decade && preset.decade !== 'ALL') setSelectedDecade(preset.decade);
+  }, [preset]);
 
   useEffect(() => {
     setVisibleCount(60);
@@ -255,21 +302,8 @@ export default function WatchlistView({
         return days !== null && days >= 730;
       });
     }
-    if (activeChips.includes('unlogged')) {
-      list = list.filter(film => {
-        const hasRating = parseFloat(film.rating) > 0;
-        let inDiary = film.id !== undefined && film.id !== null && diaryKeys.has(`id:${String(film.id)}`);
-        if (!inDiary) {
-          const n = (film.name || film.Name || film.title || '').trim().toLowerCase();
-          if (n) {
-            const y = parseInt(film.year || film.Year, 10);
-            inDiary = y
-              ? (diaryKeys.has(`ny:${n}::${y}`) || diaryKeys.has(`n_noyear:${n}`))
-              : diaryKeys.has(`n_any:${n}`);
-          }
-        }
-        return !hasRating && !inDiary;
-      });
+    if (activeChips.includes('streamable')) {
+      list = list.filter(hasStreamingProvider);
     }
 
     // Sorting
@@ -278,6 +312,8 @@ export default function WatchlistView({
       const titleB = (b.name || b.title || b.Name || '').toLowerCase();
       const yearA = parseInt(a.year || a.Year, 10) || 0;
       const yearB = parseInt(b.year || b.Year, 10) || 0;
+      const dateA = parseQueuedDate(a?.dateAdded || a?.Date || a?.date || a?.addedAt) || 0;
+      const dateB = parseQueuedDate(b?.dateAdded || b?.Date || b?.date || b?.addedAt) || 0;
 
       switch (sortBy) {
         case 'TITLE_ASC':
@@ -288,8 +324,14 @@ export default function WatchlistView({
           return yearB - yearA;
         case 'YEAR_ASC':
           return yearA - yearB;
+        case 'DATE_ADDED_ASC':
+          if (dateA && dateB) return dateA - dateB;
+          if (dateA) return -1;
+          if (dateB) return 1;
+          return yearA - yearB;
         case 'DATE_ADDED_DESC':
         default:
+          if (dateA && dateB) return dateB - dateA;
           return 0; // Natural array order as added
       }
     });
@@ -359,6 +401,11 @@ export default function WatchlistView({
     [watchlist]
   );
 
+  const hasProviders = useMemo(
+    () => watchlist.some(hasStreamingProvider),
+    [watchlist]
+  );
+
   const activeFilterCount = (selectedGenre !== 'ALL' ? 1 : 0) +
     (selectedDecade !== 'ALL' ? 1 : 0) +
     (searchQuery.trim() ? 1 : 0) +
@@ -387,7 +434,7 @@ export default function WatchlistView({
 
   const roulettePool = useMemo(() => {
     return watchlist.filter((film) => {
-      if (rouletteMood !== 'ALL' && classifyMovieVibe(film) !== rouletteMood) {
+      if (rouletteMood !== 'ALL' && getFilmVibe(film) !== rouletteMood) {
         return false;
       }
       if (rouletteMaxRuntime !== 'ALL') {
@@ -398,7 +445,7 @@ export default function WatchlistView({
       }
       return true;
     });
-  }, [watchlist, rouletteMood, rouletteMaxRuntime]);
+  }, [watchlist, rouletteMood, rouletteMaxRuntime, vibeOverrides]);
 
   const dealThreeFromPool = (pool) => {
     const copy = [...pool];
@@ -522,38 +569,8 @@ export default function WatchlistView({
         </div>
       </div>
 
-      {/* 2. Overview Stats Ribbon */}
-      <div className="diary-stats-ribbon">
-        <div className="diary-stat-pill">
-          <div className="diary-stat-icon" style={{ background: 'rgba(251, 54, 64, 0.12)', color: 'var(--accent-ruby)' }}>
-            <Bookmark size={18} />
-          </div>
-          <div>
-            <div className="diary-stat-label">In Watchlist</div>
-            <div className="diary-stat-value">{metrics.totalCount} Films</div>
-          </div>
-        </div>
-
-        <div className="diary-stat-pill">
-          <div className="diary-stat-icon" style={{ background: 'rgba(56, 189, 248, 0.12)', color: 'var(--accent-cyan)' }}>
-            <Layers size={18} />
-          </div>
-          <div>
-            <div className="diary-stat-label">Leading Genre</div>
-            <div className="diary-stat-value">{metrics.topGenre}</div>
-          </div>
-        </div>
-
-        <div className="diary-stat-pill">
-          <div className="diary-stat-icon" style={{ background: 'rgba(245, 158, 11, 0.12)', color: 'var(--accent-gold)' }}>
-            <Film size={18} />
-          </div>
-          <div>
-            <div className="diary-stat-label">Filtered Results</div>
-            <div className="diary-stat-value">{metrics.showingCount} Shown</div>
-          </div>
-        </div>
-
+      {/* 2. Condensed Single-Row Overview Stats Ribbon */}
+      <div className="diary-stats-ribbon" style={{ flexWrap: 'nowrap', overflowX: 'auto' }}>
         <div className="diary-stat-pill">
           <div className="diary-stat-icon" style={{ background: 'rgba(251, 54, 64, 0.12)', color: 'var(--accent-ruby)' }}>
             <Clock size={18} />
@@ -564,15 +581,17 @@ export default function WatchlistView({
           </div>
         </div>
 
-        <div className="diary-stat-pill">
-          <div className="diary-stat-icon" style={{ background: 'rgba(168, 85, 247, 0.12)', color: '#a855f7' }}>
-            <History size={18} />
+        {queueStats.oldestLabel && (
+          <div className="diary-stat-pill">
+            <div className="diary-stat-icon" style={{ background: 'rgba(168, 85, 247, 0.12)', color: '#a855f7' }}>
+              <History size={18} />
+            </div>
+            <div>
+              <div className="diary-stat-label">Oldest Queued</div>
+              <div className="diary-stat-value">{queueStats.oldestLabel}</div>
+            </div>
           </div>
-          <div>
-            <div className="diary-stat-label">Oldest Queued</div>
-            <div className="diary-stat-value">{queueStats.oldestLabel || '—'}</div>
-          </div>
-        </div>
+        )}
 
         <div className="diary-stat-pill">
           <div className="diary-stat-icon" style={{ background: 'rgba(56, 189, 248, 0.12)', color: 'var(--accent-cyan)' }}>
@@ -583,6 +602,18 @@ export default function WatchlistView({
             <div className="diary-stat-value">{queueStats.quickCount} Films</div>
           </div>
         </div>
+
+        {activeFilterCount > 0 && (
+          <div className="diary-stat-pill">
+            <div className="diary-stat-icon" style={{ background: 'rgba(245, 158, 11, 0.12)', color: 'var(--accent-gold)' }}>
+              <Film size={18} />
+            </div>
+            <div>
+              <div className="diary-stat-label">Filtered Results</div>
+              <div className="diary-stat-value">{metrics.showingCount} Shown</div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 3. Filter & Search Toolbar */}
@@ -704,6 +735,24 @@ export default function WatchlistView({
             </button>
           );
         })}
+        {hasProviders && (
+          <button
+            type="button"
+            className={`watchlist-chip ${activeChips.includes('streamable') ? 'active' : ''}`}
+            onClick={() => toggleQuickChip('streamable')}
+            aria-pressed={activeChips.includes('streamable')}
+          >
+            Streamable now
+          </button>
+        )}
+        <button
+          type="button"
+          className={`watchlist-chip ${sortBy === 'DATE_ADDED_ASC' ? 'active' : ''}`}
+          onClick={() => setSortBy(prev => prev === 'DATE_ADDED_ASC' ? 'DATE_ADDED_DESC' : 'DATE_ADDED_ASC')}
+          aria-pressed={sortBy === 'DATE_ADDED_ASC'}
+        >
+          Oldest first
+        </button>
         {hasQueueDates && (
           <button
             type="button"
@@ -1057,7 +1106,8 @@ export default function WatchlistView({
                     const title = movie.name || movie.Name || movie.title || 'Film';
                     const year = movie.year || movie.Year || 'N/A';
                     const runtime = parseInt(movie.runtime || movie.Runtime || movie.runtime_minutes, 10);
-                    const vibe = classifyMovieVibe(movie);
+                    const vibe = getFilmVibe(movie);
+                    const vibeReason = vibeOverrides[fKey] ? 'Manually overridden by you.' : (VIBE_REASONS[vibe] || 'Derived from genre and metadata.');
                     const posterUrl = movie.poster || movie.Poster || movie.posterUrl || null;
 
                     return (
@@ -1080,23 +1130,71 @@ export default function WatchlistView({
                           style={{ position: 'relative', borderRadius: '10px', overflow: 'hidden', aspectRatio: '2 / 3', cursor: 'pointer', background: 'rgba(0,0,0,0.3)' }}
                         >
                           <PosterImage src={posterUrl} name={title} year={year} className="poster-img" />
-                          <span
-                            style={{
-                              position: 'absolute',
-                              top: '8px',
-                              left: '8px',
-                              padding: '3px 8px',
-                              borderRadius: '999px',
-                              fontSize: '10.5px',
-                              fontWeight: '700',
-                              textTransform: 'capitalize',
-                              background: 'rgba(10, 12, 20, 0.78)',
-                              color: '#ffffff',
-                              border: '1px solid rgba(255,255,255,0.16)'
-                            }}
+                          <div
+                            style={{ position: 'absolute', top: '8px', left: '8px', zIndex: 2 }}
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            {vibe}
-                          </span>
+                            <button
+                              type="button"
+                              title={`${vibeReason} Click to override.`}
+                              onClick={() => setEditingVibeKey(editingVibeKey === fKey ? null : fKey)}
+                              style={{
+                                padding: '3px 8px',
+                                borderRadius: '999px',
+                                fontSize: '10.5px',
+                                fontWeight: '700',
+                                textTransform: 'capitalize',
+                                background: 'rgba(10, 12, 20, 0.82)',
+                                color: '#ffffff',
+                                border: '1px solid rgba(255,255,255,0.2)',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {vibe}
+                            </button>
+                            {editingVibeKey === fKey && (
+                              <div
+                                style={{
+                                  marginTop: '4px',
+                                  background: 'rgba(12, 15, 24, 0.96)',
+                                  border: '1px solid rgba(255,255,255,0.16)',
+                                  borderRadius: '8px',
+                                  padding: '6px',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '4px',
+                                  minWidth: '120px',
+                                  boxShadow: '0 8px 24px rgba(0,0,0,0.5)'
+                                }}
+                              >
+                                <span style={{ fontSize: '9.5px', color: 'var(--text-dim)', lineHeight: 1.3 }}>
+                                  {vibeReason}
+                                </span>
+                                <div style={{ display: 'flex', gap: '3px', flexWrap: 'wrap' }}>
+                                  {VIBE_OPTIONS.map((opt) => (
+                                    <button
+                                      key={opt}
+                                      type="button"
+                                      onClick={() => handleSetVibeOverride(movie, opt)}
+                                      style={{
+                                        padding: '2px 6px',
+                                        fontSize: '10px',
+                                        fontWeight: '700',
+                                        textTransform: 'capitalize',
+                                        borderRadius: '999px',
+                                        cursor: 'pointer',
+                                        border: vibe === opt ? '1px solid var(--accent-ruby)' : '1px solid rgba(255,255,255,0.12)',
+                                        background: vibe === opt ? 'rgba(251,54,64,0.25)' : 'rgba(255,255,255,0.05)',
+                                        color: '#ffffff'
+                                      }}
+                                    >
+                                      {opt}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                           {isPicked && (
                             <span
                               style={{

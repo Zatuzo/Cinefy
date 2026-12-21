@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import MovieCard from '../components/MovieCard';
 import PosterImage from '../components/PosterImage';
 import { fetchMovieMetadataByName, fetchMovieDetailsById } from '../services/tmdb';
-import { ChevronRight, ChevronLeft, Sparkles, Dices, Plus, Bookmark, Compass, TrendingUp, Star, Film, RefreshCw, Play } from 'lucide-react';
+import { ChevronRight, ChevronLeft, Sparkles, Dices, Plus, Bookmark, Compass, TrendingUp, Star, Film, RefreshCw, Play, X } from 'lucide-react';
 
 // Deterministic daily index based on date string (YYYY-MM-DD)
 function getDailyIndex(length) {
@@ -108,7 +108,8 @@ function RailExpandCard({
   remainingLabel = null,
   isLandscape = false,
   showSubtitleMeta = false,
-  rank = null
+  rank = null,
+  onDismiss = null
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [meta, setMeta] = useState(null);
@@ -222,9 +223,24 @@ function RailExpandCard({
               <div className="continue-watching-remaining">{remainingLabel}</div>
             )}
             <div className="continue-watching-progress-track">
-              <div className="continue-watching-progress-fill" style={{ width: `${progressPct}%` }} />
+              <div className="continue-watching-progress-fill" style={{ width: `${progressPct > 0 ? Math.max(progressPct, 4) : 0}%` }} />
             </div>
           </>
+        )}
+
+        {onDismiss && (
+          <button
+            type="button"
+            className="rail-expand-dismiss"
+            aria-label={`Remove ${title} from Continue Watching`}
+            title="Remove from Continue Watching"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDismiss(movie);
+            }}
+          >
+            <X size={11} strokeWidth={2.5} />
+          </button>
         )}
 
         <div className="rail-expand-overlay">
@@ -371,18 +387,32 @@ export default function HomeView({
       const loggedIds = new Set(
         (diary || []).map((d) => Number(d.tmdbId || d.id)).filter((n) => Number.isFinite(n) && n > 0)
       );
+      const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
       return raw.filter((item) => {
         if (!item || !item.id) return false;
         const pct = item.durationSeconds > 0 ? item.progressSeconds / item.durationSeconds : 0;
         if (pct >= 0.9) return false;
         const t = (item.title || '').toLowerCase().trim();
         if (loggedIds.has(Number(item.id)) || (t && loggedTitles.has(t))) return false;
+        const updated = Date.parse(item.updatedAt || '');
+        if (Number.isFinite(updated) && updated < thirtyDaysAgo) return false;
         return true;
       });
     } catch {
       return [];
     }
   }, [diary, continueWatchingVersion]);
+
+  const handleDismissContinueWatching = (item) => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('cinefy_continue_watching') || '[]');
+      const list = Array.isArray(raw) ? raw.filter((entry) => Number(entry?.id) !== Number(item?.id)) : [];
+      localStorage.setItem('cinefy_continue_watching', JSON.stringify(list));
+      window.dispatchEvent(new Event('cinefy:continue-watching-updated'));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // 5-Star Masterpieces - Preview of top unique strictly 5.0 rating films
   const topRatedFilms = useMemo(() => {
@@ -486,17 +516,28 @@ export default function HomeView({
       }
     }
 
-    // Previous month comparison for delta pill
+    // Previous month comparison: same day-of-month window (e.g., Dec 1–21 vs Nov 1–21)
+    const getFilmDate = (f) => {
+      const raw = f.date || f.Watched_Date || f.Date || '';
+      const t = new Date(raw);
+      return Number.isNaN(t.getTime()) ? null : t;
+    };
     const [pYear, pMonth] = paceYearMonth.split('-').map(Number);
-    const prevDate = new Date(pYear, pMonth - 2, 1);
-    const prevYearMonth = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
-    const prevMonthCount = diary.filter(f => (f.date || f.Watched_Date || f.Date || '').startsWith(prevYearMonth)).length;
+    const paceDayCap = paceYearMonth === currentYearMonth
+      ? now.getDate()
+      : new Date(pYear, pMonth, 0).getDate();
+    const prevMonthLastDay = new Date(pYear, pMonth - 1, 0).getDate();
+    const prevDayCap = Math.min(paceDayCap, prevMonthLastDay);
+    const prevMonthCount = diary.filter((f) => {
+      const t = getFilmDate(f);
+      return t && t.getFullYear() === pYear && (t.getMonth() + 1) === (pMonth - 1) && t.getDate() <= prevDayCap;
+    }).length;
     const monthDelta = velocity - prevMonthCount;
     const monthDeltaLabel = monthDelta > 0
-      ? `+${monthDelta} vs last month`
+      ? `+${monthDelta} vs same days last month`
       : monthDelta < 0
-        ? `${monthDelta} vs last month`
-        : 'Same as last month';
+        ? `${monthDelta} vs same days last month`
+        : 'Same pace as last month';
 
     // Calculate overall library-wide average rating
     const ratedFilms = diary.filter(f => f.rating !== undefined && f.rating !== null && f.rating !== '');
@@ -509,18 +550,21 @@ export default function HomeView({
     diary.forEach(f => {
       const g = f.genre || f.Genre;
       if (g) {
-        g.split(',').map(s => s.trim()).filter(s => s && s !== 'Cinema' && s !== 'Drama').forEach(genre => {
+        g.split(',').map(s => s.trim()).filter(s => s && s !== 'Cinema').forEach(genre => {
           genreCounts[genre] = (genreCounts[genre] || 0) + 1;
         });
       }
     });
     const sortedGenres = Object.keys(genreCounts).sort((a, b) => genreCounts[b] - genreCounts[a]);
     const topGenreKey = sortedGenres[0] || null;
-    const topGenre = sortedGenres.slice(0, 2).join(' & ') || 'Cinema & Drama';
+    const topGenre = sortedGenres.slice(0, 2).join(' & ') || 'Cinema';
 
-    // Count only this month's films matching the top genre
+    // Count only the pace month's films matching the top genre
+    const paceMonthFilms = paceYearMonth === currentYearMonth
+      ? thisMonthFilms
+      : diary.filter(f => (f.date || f.Watched_Date || f.Date || '').startsWith(paceYearMonth));
     const topGenreMonthCount = topGenreKey
-      ? thisMonthFilms.filter(f => {
+      ? paceMonthFilms.filter(f => {
           const g = (f.genre || f.Genre || '').toLowerCase();
           return g.split(',').map(s => s.trim().toLowerCase()).includes(topGenreKey.toLowerCase());
         }).length
@@ -848,7 +892,7 @@ export default function HomeView({
               <div className="taste-ribbon-val" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <span>{monthlyMetrics.topGenre}</span>
                 <span style={{ fontSize: '11px', fontWeight: 600, padding: '2px 7px', borderRadius: '999px', background: 'rgba(255, 255, 255, 0.08)', color: 'var(--text-secondary)' }}>
-                  {monthlyMetrics.topGenreMonthCount} this month
+                  {monthlyMetrics.topGenreMonthCount} in {monthlyMetrics.monthName}
                 </span>
               </div>
             </div>
@@ -924,6 +968,7 @@ export default function HomeView({
                   progressPct={pct}
                   remainingLabel={remainingLabel}
                   onSelect={onSelectMovie}
+                  onDismiss={handleDismissContinueWatching}
                 />
               );
             })}
@@ -999,7 +1044,7 @@ export default function HomeView({
               <RailExpandCard
                 key={film.id || film.name}
                 movie={film}
-                rank={idx + 1}
+                rank={idx < 3 ? idx + 1 : null}
                 onSelect={onSelectMovie}
               />
             ))}

@@ -16,10 +16,13 @@ import {
   Compass,
   ArrowUpRight,
   Repeat,
-  Zap
+  Zap,
+  Globe,
+  Languages
 } from 'lucide-react';
 import MovieCard from '../components/MovieCard';
 import { DAY_ORDER } from '../config';
+import { buildTasteScope, getTastePersona } from '../utils/tastePersona';
 
 const MONTH_FULL_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -33,10 +36,11 @@ function formatMonthLabel(monthStr) {
   return `${MONTH_FULL_NAMES[monthIdx] || month} ${year}`;
 }
 
-export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovie }) {
+export default function AnalyticsView({ diary = [], watchedCatalog = [], watchlist = [], onSelectMovie, onNavigateWatchlist }) {
   // 1. Time Range Filter: 'ALL' | '12M' | 'YTD' | '90D'
   const [timeRange, setTimeRange] = useState('ALL');
   const [hoveredDataPoint, setHoveredDataPoint] = useState(null);
+  const [showUnchangedRewatches, setShowUnchangedRewatches] = useState(false);
 
   // 2. Universal Click-to-Drill-Down "Inspected Collection" Modal State
   const [drillDown, setDrillDown] = useState({
@@ -86,6 +90,27 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
     });
   }, [diary, timeRange]);
 
+  // Deduped union of watched catalog + diary (diary wins on duplicates).
+  // Drives all taste stats; time charts below stay strictly on dated diary entries.
+  const tasteScope = useMemo(
+    () => buildTasteScope(watchedCatalog, diary),
+    [watchedCatalog, diary]
+  );
+
+  // Shared taste-persona engine (also used by Rewind/Wrapped surfaces)
+  const persona = useMemo(() => getTastePersona(tasteScope), [tasteScope]);
+
+  // Distinct month coverage of dated diary entries — used to hide redundant timeframe pills
+  const distinctDiaryMonths = useMemo(() => {
+    const set = new Set();
+    diary.forEach(f => {
+      const my = f.monthYear || f.Month_Year || (f.date || f.Watched_Date || f.Date || '').slice(0, 7);
+      if (my && my.length === 7 && my !== 'Undated') set.add(my);
+    });
+    return set.size;
+  }, [diary]);
+  const showTimeFilters = distinctDiaryMonths >= 2;
+
   // Helper to trigger drill-down modal
   const openDrillDown = (title, categoryLabel, matchingFilms) => {
     if (!matchingFilms || matchingFilms.length === 0) return;
@@ -133,7 +158,7 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
   };
   let totalRatedCount = 0;
 
-  filteredDiary.forEach(f => {
+  tasteScope.forEach(f => {
     const r = f.rating || f.Rating;
     if (r) {
       const key = Number(r).toFixed(1);
@@ -162,7 +187,7 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
 
   // 3. Decades Breakdown
   const decadeGroups = {};
-  filteredDiary.forEach(f => {
+  tasteScope.forEach(f => {
     let dec = f.decade || f.Decade;
     if (!dec && f.year) {
       const y = parseInt(f.year, 10);
@@ -191,17 +216,16 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
 
   // 5. Top Directors Leaderboard
   const directorMap = {};
-  filteredDiary.forEach(f => {
-    const dStr = f.director || f.Director;
-    if (dStr && dStr !== 'Unknown Director' && dStr !== 'Auteur' && dStr !== 'Unknown') {
-      const dirs = dStr.split(',').map(d => d.trim());
-      dirs.forEach(d => {
-        if (d && d !== 'Auteur' && d !== 'Unknown Director') {
-          if (!directorMap[d]) directorMap[d] = [];
-          directorMap[d].push(f);
-        }
-      });
-    }
+  tasteScope.forEach(f => {
+    const dirs = Array.isArray(f.directors) && f.directors.length > 0
+      ? f.directors
+      : (f.director || f.Director || '').split(',').map(d => d.trim());
+    dirs.forEach(d => {
+      if (d && d !== 'Auteur' && d !== 'Unknown Director' && d !== 'Unknown') {
+        if (!directorMap[d]) directorMap[d] = [];
+        directorMap[d].push(f);
+      }
+    });
   });
   const topDirectors = Object.keys(directorMap)
     .map(name => {
@@ -220,18 +244,24 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
 
   // 6. Top Genres Matrix
   const genreMap = {};
-  filteredDiary.forEach(f => {
-    const gStr = f.genre || f.Genre;
-    if (gStr) {
-      const genres = gStr.split(',').map(g => g.trim()).filter(g => g && g !== 'Cinema');
-      genres.forEach(g => {
+  tasteScope.forEach(f => {
+    const genres = Array.isArray(f.genres) && f.genres.length > 0
+      ? f.genres
+      : (f.genre || f.Genre || '').split(',').map(g => g.trim());
+    genres.forEach(g => {
+      if (g && g !== 'Cinema') {
         if (!genreMap[g]) genreMap[g] = [];
         genreMap[g].push(f);
-      });
-    }
+      }
+    });
   });
   const topGenres = Object.keys(genreMap)
-    .map(name => ({ name, films: genreMap[name], count: genreMap[name].length }))
+    .map(name => {
+      const films = genreMap[name];
+      const rated = films.filter(f => f.rating || f.Rating);
+      const avg = rated.length > 0 ? rated.reduce((a, b) => a + Number(b.rating || b.Rating), 0) / rated.length : null;
+      return { name, films, count: films.length, avgRating: avg };
+    })
     .sort((a, b) => b.count - a.count)
     .slice(0, 10);
   const leadingGenre = topGenres[0]?.name || 'Drama';
@@ -249,14 +279,16 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
       generosityDesc = 'Demanding and rigorous standards before awarding top star ratings.';
     }
 
-    const archetype = `${topDecade} ${leadingGenre} Purist`;
+    const archetype = persona.label || `${topDecade} ${leadingGenre} Purist`;
 
     return {
       generosity,
       generosityDesc,
-      archetype
+      archetype,
+      summary: persona.summary,
+      purist: persona.purist
     };
-  }, [numericMean, topDecade, leadingGenre]);
+  }, [numericMean, topDecade, leadingGenre, persona]);
 
   // 8. Rewatch Rating Shifts
   const rewatchShifts = useMemo(() => {
@@ -340,6 +372,7 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
     };
 
     const genres = buildStats(f => {
+      if (Array.isArray(f.genres) && f.genres.length > 0) return f.genres;
       const gStr = f.genre || f.Genre;
       if (!gStr) return [];
       return gStr.split(',').map(g => g.trim()).filter(g => g && g !== 'Cinema');
@@ -353,6 +386,150 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
 
     return { genres, decades };
   }, [diary, watchlist]);
+
+  // 10. Average rating per decade (taste scope)
+  const decadeAvgRating = {};
+  Object.keys(decadeGroups).forEach(dec => {
+    const rated = decadeGroups[dec].filter(f => f.rating || f.Rating);
+    if (rated.length > 0) {
+      decadeAvgRating[dec] = rated.reduce((a, b) => a + Number(b.rating || b.Rating), 0) / rated.length;
+    }
+  });
+
+  // Director profile photos harvested from TMDb credits metadata
+  const directorPhotos = {};
+  tasteScope.forEach(f => {
+    (f.directorCredits || []).forEach(dc => {
+      if (dc?.name && dc.profileUrl && !directorPhotos[dc.name]) {
+        directorPhotos[dc.name] = dc.profileUrl;
+      }
+    });
+  });
+
+  // 11. You vs TMDB: user rating (5pt) vs TMDb vote average (10pt -> /2)
+  const youVsTmdb = useMemo(() => {
+    const rows = tasteScope
+      .map(f => {
+        const user = Number(f.rating || f.Rating);
+        const tmdb = Number(f.voteAverage || f.vote_average);
+        if (!user || !tmdb) return null;
+        const tmdb5 = tmdb / 2;
+        return {
+          name: f.name || f.Name || f.title || 'Untitled',
+          year: f.year || f.Year,
+          user,
+          tmdb: Number(tmdb5.toFixed(1)),
+          delta: Number((user - tmdb5).toFixed(2))
+        };
+      })
+      .filter(Boolean);
+
+    if (rows.length === 0) {
+      return { count: 0, avgDelta: null, topLikes: [], topDislikes: [] };
+    }
+    const avgDelta = rows.reduce((a, r) => a + r.delta, 0) / rows.length;
+    const byDelta = [...rows].sort((a, b) => b.delta - a.delta);
+    return {
+      count: rows.length,
+      avgDelta: Number(avgDelta.toFixed(2)),
+      topLikes: byDelta.slice(0, 3),
+      topDislikes: byDelta.slice(-3).reverse()
+    };
+  }, [tasteScope]);
+
+  // 12. Countries & languages of origin (taste scope)
+  const LANGUAGE_LABELS = {
+    en: 'English', ja: 'Japanese', ko: 'Korean', fr: 'French', es: 'Spanish',
+    de: 'German', it: 'Italian', pt: 'Portuguese', zh: 'Chinese', hi: 'Hindi',
+    nl: 'Dutch', sv: 'Swedish', no: 'Norwegian', da: 'Danish', fi: 'Finnish',
+    pl: 'Polish', ru: 'Russian', tr: 'Turkish', ar: 'Arabic', he: 'Hebrew',
+    th: 'Thai', id: 'Indonesian', cs: 'Czech', hu: 'Hungarian', ro: 'Romanian',
+    el: 'Greek', uk: 'Ukrainian', vi: 'Vietnamese', tl: 'Filipino'
+  };
+  const langLabel = (code) => {
+    if (!code) return '';
+    const lower = String(code).toLowerCase();
+    return LANGUAGE_LABELS[lower] || (code.length <= 3 ? code.toUpperCase() : code);
+  };
+  const originStats = useMemo(() => {
+    const countries = {};
+    const languages = {};
+    const bump = (map, key) => { if (key) map[key] = (map[key] || 0) + 1; };
+    tasteScope.forEach(f => {
+      const pcs = Array.isArray(f.productionCountries) ? f.productionCountries : [];
+      const origins = Array.isArray(f.originCountries) ? f.originCountries : [];
+      const single = f.originCountry ? [f.originCountry] : [];
+      [...new Set([...origins, ...single, ...pcs].filter(Boolean))].forEach(c => bump(countries, c));
+      (f.spokenLanguages || []).forEach(l => bump(languages, l));
+      if (f.originalLanguage) bump(languages, f.originalLanguage);
+    });
+    const top = (map, n) => Object.entries(map)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, n)
+      .map(([name, count]) => ({ name, count }));
+    return {
+      countries: top(countries, 8),
+      languages: top(languages, 8).map(l => ({ ...l, name: langLabel(l.name) }))
+    };
+  }, [tasteScope]);
+
+  // 13. Weekly rhythm extras: year heatmap, busiest weekday, longest streak
+  const rhythmExtras = useMemo(() => {
+    const dayCount = {};
+    diary.forEach(f => {
+      const d = f.date || f.Watched_Date || f.Date;
+      if (!d) return;
+      const dt = new Date(d);
+      if (Number.isNaN(dt.getTime())) return;
+      const key = dt.toISOString().slice(0, 10);
+      dayCount[key] = (dayCount[key] || 0) + 1;
+    });
+    const dates = Object.keys(dayCount).sort();
+    if (dates.length === 0) {
+      return { heatmap: [], busiestWeekday: null, longestStreak: 0 };
+    }
+
+    const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const dowCount = {};
+    dates.forEach(k => {
+      const dw = new Date(`${k}T00:00:00`).getDay();
+      dowCount[dw] = (dowCount[dw] || 0) + dayCount[k];
+    });
+    const busiestEntry = Object.entries(dowCount).sort((a, b) => b[1] - a[1])[0];
+    const busiestWeekday = busiestEntry ? { name: DAY_NAMES[Number(busiestEntry[0])], count: busiestEntry[1] } : null;
+
+    let streak = 0;
+    let longestStreak = 0;
+    let prevTime = null;
+    dates.forEach(k => {
+      const t = new Date(`${k}T00:00:00`).getTime();
+      if (prevTime !== null && t - prevTime === 86400000) streak += 1;
+      else streak = 1;
+      longestStreak = Math.max(longestStreak, streak);
+      prevTime = t;
+    });
+
+    // Last 26 weeks heatmap ending at the most recent screening date
+    const endDate = new Date(`${dates[dates.length - 1]}T00:00:00`);
+    const endDay = endDate.getDay(); // 0=Sun
+    const offsetToMonday = (endDay + 6) % 7;
+    const gridEnd = new Date(endDate.getTime() - offsetToMonday * 86400000);
+    const totalDays = 26 * 7;
+    const gridStart = new Date(gridEnd.getTime() - (totalDays - 1) * 86400000);
+    const heatmap = [];
+    for (let i = 0; i < totalDays; i += 1) {
+      const d = new Date(gridStart.getTime() + i * 86400000);
+      const key = d.toISOString().slice(0, 10);
+      heatmap.push({ date: key, count: dayCount[key] || 0 });
+    }
+
+    return { heatmap, busiestWeekday, longestStreak };
+  }, [diary]);
+
+  // Rewatch list respects the "hide unchanged" toggle
+  const visibleRewatchShifts = showUnchangedRewatches
+    ? rewatchShifts
+    : rewatchShifts.filter(item => item.delta !== 0);
 
   if (diary.length === 0) {
     return (
@@ -382,11 +559,12 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
         <div>
           <h1 style={{ fontSize: '26px', fontWeight: '900', letterSpacing: '-0.02em' }}>Taste Analytics</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '14px', marginTop: '4px' }}>
-            Viewing habits and cinema intelligence.
+            {tasteScope.length} watched · {diary.length} diary {diary.length === 1 ? 'entry' : 'entries'} — viewing habits and cinema intelligence.
           </p>
         </div>
 
-        {/* Minimalist Time Filter Pills */}
+        {/* Minimalist Time Filter Pills (hidden when diary spans a single month) */}
+        {showTimeFilters && (
         <div style={{
           display: 'inline-flex',
           alignItems: 'center',
@@ -426,6 +604,7 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
             );
           })}
         </div>
+        )}
       </div>
 
       {/* 2. Dynamic Critic Persona Banner (Taste DNA) */}
@@ -444,7 +623,7 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
           cursor: 'pointer',
           transition: 'all var(--transition-fast)'
         }}
-        onClick={() => openDrillDown('Taste DNA Defining Masterpieces', 'Films with ★ 4.5+ ratings shaping your taste profile', filteredDiary.filter(f => Number(f.rating || f.Rating) >= 4.5))}
+        onClick={() => openDrillDown('Taste DNA Defining Masterpieces', 'Films with ★ 4.5+ ratings shaping your taste profile', tasteScope.filter(f => Number(f.rating || f.Rating) >= 4.5))}
         onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--accent-ruby-border)'; e.currentTarget.style.transform = 'translateY(-2px)'; }}
         onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; e.currentTarget.style.transform = 'translateY(0)'; }}
       >
@@ -469,7 +648,7 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
           </h2>
 
           <p style={{ fontSize: '13px', color: 'var(--text-secondary)', maxWidth: '640px', lineHeight: '1.5' }}>
-            {criticPersona.generosityDesc} Rooted in {topDecade} cinema with a strong preference for {leadingGenre} storytelling.
+            {criticPersona.summary || criticPersona.generosityDesc} {criticPersona.generosityDesc}
           </p>
         </div>
 
@@ -562,9 +741,6 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
               <Star size={18} color="var(--accent-gold)" fill="var(--accent-gold)" />
               <h3 style={{ fontSize: '16px', fontWeight: '800' }}>Rating Curve</h3>
             </div>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600' }}>
-              Click any bar to inspect
-            </span>
           </div>
 
           {/* Bar Chart Area */}
@@ -627,6 +803,18 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                       boxShadow: isHovered && count > 0 ? '0 0 12px var(--accent-ruby-glow)' : 'none'
                     }}
                   />
+                  {count > 0 && (
+                    <div style={{
+                      position: 'absolute',
+                      bottom: `calc(${Math.max(heightPct, 6)}% + 5px)`,
+                      fontSize: '10px',
+                      fontWeight: '800',
+                      color: isHovered ? '#ffffff' : 'var(--text-secondary)',
+                      pointerEvents: 'none'
+                    }}>
+                      {count}
+                    </div>
+                  )}
                   <div style={{
                     position: 'absolute',
                     bottom: '-22px',
@@ -639,6 +827,34 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                 </div>
               );
             })}
+            {/* Dashed mean-rating reference line */}
+            {persona.avgRating && (() => {
+              const meanIdx = Math.min(9, Math.max(0, Math.round((persona.avgRating - 0.5) / 0.5)));
+              const leftPct = ((meanIdx + 0.5) / 10) * 100;
+              return (
+                <div style={{
+                  position: 'absolute',
+                  top: '0px',
+                  bottom: '28px',
+                  left: `calc(${leftPct}% - 1px)`,
+                  borderLeft: '2px dashed var(--accent-gold)',
+                  pointerEvents: 'none',
+                  zIndex: 5
+                }}>
+                  <span style={{
+                    position: 'absolute',
+                    top: '-2px',
+                    left: '5px',
+                    fontSize: '10px',
+                    fontWeight: '800',
+                    color: 'var(--accent-gold)',
+                    whiteSpace: 'nowrap'
+                  }}>
+                    μ {persona.avgRating.toFixed(2)}
+                  </span>
+                </div>
+              );
+            })()}
           </div>
         </div>
 
@@ -649,9 +865,6 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
               <TrendingUp size={18} color="var(--accent-ruby)" />
               <h3 style={{ fontSize: '16px', fontWeight: '800' }}>Activity Trend</h3>
             </div>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600' }}>
-              Click any month node
-            </span>
           </div>
 
           {/* SVG Area / Line Chart with Clickable Targets */}
@@ -679,6 +892,9 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                     const y = 105 - ((val / maxMonthCount) * 80);
                     return { x, y, val, m, films };
                   });
+                  const peak = pts.length > 0 ? pts.reduce((a, b) => (b.val > a.val ? b : a), pts[0]) : null;
+                  const now = new Date();
+                  const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
                   const linePath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
                   const areaPath = `${linePath} L ${pts[pts.length - 1].x} 105 L ${pts[0].x} 105 Z`;
@@ -689,6 +905,7 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                       <path d={linePath} fill="none" stroke="var(--accent-ruby)" strokeWidth="3" strokeLinecap="round" />
                       {pts.map((p, i) => {
                         const isHovered = hoveredDataPoint === `month_${p.m}`;
+                        const isCurrentMonth = p.m === currentMonthKey;
 
                         return (
                           <g
@@ -702,9 +919,10 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                               cx={p.x}
                               cy={p.y}
                               r={isHovered ? 7 : 4.5}
-                              fill={isHovered ? 'var(--accent-ruby)' : '#0a0d14'}
-                              stroke="var(--accent-ruby)"
+                              fill={isCurrentMonth ? '#1e293b' : (isHovered ? 'var(--accent-ruby)' : '#0a0d14')}
+                              stroke={isCurrentMonth ? '#64748b' : 'var(--accent-ruby)'}
                               strokeWidth={isHovered ? 3 : 2.5}
+                              strokeDasharray={isCurrentMonth ? '3 2' : undefined}
                               style={{ transition: 'all 0.15s ease' }}
                             />
                             {/* Invisible wider click target */}
@@ -712,6 +930,31 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                           </g>
                         );
                       })}
+                      {peak && (
+                        <text
+                          x={peak.x}
+                          y={Math.max(peak.y - 12, 10)}
+                          textAnchor="middle"
+                          fontSize="10"
+                          fontWeight="800"
+                          fill="var(--accent-ruby)"
+                        >
+                          {peak.val} {peak.val === 1 ? 'film' : 'films'}
+                        </text>
+                      )}
+                      {pts.filter(p => p.m === currentMonthKey).map(p => (
+                        <text
+                          key={`cur-${p.m}`}
+                          x={p.x}
+                          y={115}
+                          textAnchor="middle"
+                          fontSize="9"
+                          fontWeight="700"
+                          fill="#64748b"
+                        >
+                          in progress
+                        </text>
+                      ))}
                     </>
                   );
                 })()}
@@ -748,9 +991,6 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
               <Film size={18} color="var(--accent-ruby)" />
               <h3 style={{ fontSize: '16px', fontWeight: '800' }}>Decade Distribution</h3>
             </div>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600' }}>
-              Click any decade
-            </span>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -776,16 +1016,20 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '4px' }}>
                     <span style={{ fontWeight: '800', color: isHovered ? 'var(--accent-ruby)' : 'var(--text-primary)' }}>{decade}</span>
-                    <span style={{ fontWeight: '700' }}>{count} {count === 1 ? 'film' : 'films'}</span>
+                    <span style={{ fontWeight: '700' }}>
+                      {count} {count === 1 ? 'film' : 'films'}
+                      {decadeAvgRating[decade] ? <span style={{ color: 'var(--accent-gold)', fontWeight: '800' }}> · ★{decadeAvgRating[decade].toFixed(1)} avg</span> : null}
+                    </span>
                   </div>
-                  <div style={{ width: '100%', height: '8px', background: '#0e121a', borderRadius: '4px', overflow: 'hidden' }}>
+                  <div style={{ width: '100%', height: '8px', background: '#070a10', borderRadius: '4px', overflow: 'hidden', boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.6)' }}>
                     <div
                       style={{
                         width: `${pct}%`,
                         height: '100%',
-                        background: 'linear-gradient(90deg, var(--accent-ruby), var(--accent-coral))',
+                        background: isHovered ? '#ff6470' : 'var(--accent-ruby)',
                         borderRadius: '4px',
-                        boxShadow: isHovered ? '0 0 8px var(--accent-ruby-glow)' : 'none'
+                        boxShadow: '0 0 6px rgba(251, 54, 64, 0.35)',
+                        transition: 'background var(--transition-fast)'
                       }}
                     />
                   </div>
@@ -802,9 +1046,6 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
               <Calendar size={18} color="var(--accent-gold)" />
               <h3 style={{ fontSize: '16px', fontWeight: '800' }}>Weekly Viewing Rhythm</h3>
             </div>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600' }}>
-              Click any day
-            </span>
           </div>
 
           {/* Vertical Columns for Days of the Week */}
@@ -887,6 +1128,49 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
               );
             })}
           </div>
+
+          {/* Rhythm stats + last-26-weeks activity heatmap */}
+          <div style={{ marginTop: '36px', borderTop: '1px solid var(--border-subtle)', paddingTop: '16px' }}>
+            <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap', marginBottom: '14px', fontSize: '12px', color: 'var(--text-secondary)' }}>
+              {rhythmExtras.busiestWeekday && (
+                <span>
+                  Busiest: <b style={{ color: 'var(--text-primary)' }}>{rhythmExtras.busiestWeekday.name}s</b> ({rhythmExtras.busiestWeekday.count} {rhythmExtras.busiestWeekday.count === 1 ? 'screening' : 'screenings'})
+                </span>
+              )}
+              <span>
+                Longest streak: <b style={{ color: 'var(--text-primary)' }}>{rhythmExtras.longestStreak} {rhythmExtras.longestStreak === 1 ? 'day' : 'days'}</b>
+              </span>
+            </div>
+
+            {rhythmExtras.heatmap.length > 0 && (
+              <div style={{ overflowX: 'auto', paddingBottom: '4px' }}>
+                <div style={{ display: 'flex', gap: '3px', minWidth: '540px' }}>
+                  {Array.from({ length: Math.ceil(rhythmExtras.heatmap.length / 7) }, (_, w) => (
+                    <div key={w} style={{ display: 'flex', flexDirection: 'column', gap: '3px', flex: 1 }}>
+                      {rhythmExtras.heatmap.slice(w * 7, w * 7 + 7).map(cell => (
+                        <div
+                          key={cell.date}
+                          title={`${cell.date}: ${cell.count} ${cell.count === 1 ? 'screening' : 'screenings'}`}
+                          style={{
+                            aspectRatio: '1',
+                            borderRadius: '2px',
+                            background: cell.count === 0
+                              ? '#0e121a'
+                              : `rgba(251, 54, 64, ${Math.min(1, 0.3 + cell.count * 0.18)})`
+                          }}
+                        />
+                      ))}
+                    </div>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: 'var(--text-muted)', marginTop: '6px' }}>
+                  <span>{rhythmExtras.heatmap[0]?.date}</span>
+                  <span>Last 26 weeks</span>
+                  <span>{rhythmExtras.heatmap[rhythmExtras.heatmap.length - 1]?.date}</span>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -897,16 +1181,13 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
             <Layers size={18} color="var(--accent-cyan)" />
             <h3 style={{ fontSize: '16px', fontWeight: '800' }}>Favorite Genres</h3>
           </div>
-          <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600' }}>
-            Click any genre to view films
-          </span>
         </div>
 
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
           {topGenres.map(g => (
             <button
               key={g.name}
-              onClick={() => openDrillDown(`${g.name} Films`, `${g.count} films in your diary`, g.films)}
+              onClick={() => openDrillDown(`${g.name} Films`, `${g.count} films in your collection`, g.films)}
               className="btn-secondary"
               style={{
                 borderRadius: 'var(--radius-full)',
@@ -930,6 +1211,11 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
               }}>
                 {g.count}
               </span>
+              {g.avgRating ? (
+                <span style={{ color: 'var(--accent-gold)', fontSize: '11px', fontWeight: '800', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                  <Star size={10} fill="currentColor" />{g.avgRating.toFixed(1)}
+                </span>
+              ) : null}
             </button>
           ))}
         </div>
@@ -942,9 +1228,6 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
             <Award size={18} color="var(--accent-gold)" />
             <h3 style={{ fontSize: '16px', fontWeight: '800' }}>Top Directors</h3>
           </div>
-          <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600' }}>
-            Click any director to view their filmography in your diary
-          </span>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '14px' }}>
@@ -974,12 +1257,46 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                 e.currentTarget.style.transform = 'translateY(0)';
               }}
             >
-              <div>
-                <div style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)' }}>
-                  #{idx + 1} {d.name}
-                </div>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                  {d.count} {d.count === 1 ? 'film' : 'films'} logged
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                {directorPhotos[d.name] ? (
+                  <img
+                    src={directorPhotos[d.name]}
+                    alt={d.name}
+                    loading="lazy"
+                    style={{
+                      width: '40px',
+                      height: '40px',
+                      borderRadius: '50%',
+                      objectFit: 'cover',
+                      border: '2px solid var(--border-subtle)',
+                      flexShrink: 0
+                    }}
+                  />
+                ) : (
+                  <div style={{
+                    width: '40px',
+                    height: '40px',
+                    borderRadius: '50%',
+                    background: 'linear-gradient(135deg, var(--accent-ruby-subtle), #1a2334)',
+                    border: '2px solid var(--border-subtle)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '15px',
+                    fontWeight: '900',
+                    color: 'var(--accent-ruby)',
+                    flexShrink: 0
+                  }}>
+                    {d.name.charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    #{idx + 1} {d.name}
+                  </div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                    {d.count} {d.count === 1 ? 'film' : 'films'} logged
+                  </div>
                 </div>
               </div>
 
@@ -1028,18 +1345,35 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                 Rewatch Rating Shifts
               </h3>
             </div>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-              {rewatchShifts.length} {rewatchShifts.length === 1 ? 'film' : 'films'}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <button
+                onClick={() => setShowUnchangedRewatches(prev => !prev)}
+                style={{
+                  background: showUnchangedRewatches ? 'rgba(251,54,64,0.15)' : 'transparent',
+                  border: `1px solid ${showUnchangedRewatches ? 'var(--accent-ruby-border)' : 'var(--border-subtle)'}`,
+                  color: showUnchangedRewatches ? 'var(--accent-ruby)' : 'var(--text-muted)',
+                  borderRadius: 'var(--radius-full)',
+                  padding: '3px 10px',
+                  fontSize: '11px',
+                  fontWeight: '700',
+                  cursor: 'pointer'
+                }}
+              >
+                {showUnchangedRewatches ? 'Showing unchanged' : 'Hide 0.0'}
+              </button>
+              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                {visibleRewatchShifts.length} {visibleRewatchShifts.length === 1 ? 'film' : 'films'}
+              </span>
+            </div>
           </div>
 
-          {rewatchShifts.length === 0 ? (
+          {visibleRewatchShifts.length === 0 ? (
             <p style={{ fontSize: '13px', color: 'var(--text-muted)', padding: '12px 0' }}>
               No rewatched films logged yet.
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {rewatchShifts.map((item, idx) => {
+              {visibleRewatchShifts.map((item, idx) => {
                 const deltaColor = item.delta > 0
                   ? '#10b981'
                   : item.delta < 0
@@ -1091,7 +1425,7 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                       </div>
                       <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
                         {item.firstRating !== null && item.latestRating !== null
-                          ? `${item.firstRating.toFixed(1)}★ -> ${item.latestRating.toFixed(1)}★`
+                          ? `${item.firstRating.toFixed(1)}★ → ${item.latestRating.toFixed(1)}★`
                           : `Revisited ${item.count} times`}
                       </div>
                     </div>
@@ -1147,8 +1481,8 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '16px' }}>
             {[
-              { label: 'Top Genres', data: burnDownData.genres },
-              { label: 'Top Decades', data: burnDownData.decades }
+              { label: 'Top Genres', data: burnDownData.genres, kind: 'genre' },
+              { label: 'Top Decades', data: burnDownData.decades, kind: 'decade' }
             ].map(section => (
               <div key={section.label}>
                 <div style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '10px' }}>
@@ -1158,7 +1492,12 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                   {section.data.items.map(item => {
                     const isFastest = section.data.fastest?.name === item.name;
                     return (
-                      <div key={item.name}>
+                      <div
+                        key={item.name}
+                        onClick={() => onNavigateWatchlist && onNavigateWatchlist({ [section.kind]: item.name })}
+                        style={{ cursor: onNavigateWatchlist ? 'pointer' : 'default' }}
+                        title={onNavigateWatchlist ? `View ${item.name} in Watchlist` : undefined}
+                      >
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
                           <span style={{ fontWeight: isFastest ? '800' : '600', color: isFastest ? '#10b981' : 'var(--text-primary)' }}>
                             {item.name}
@@ -1186,8 +1525,173 @@ export default function AnalyticsView({ diary = [], watchlist = [], onSelectMovi
                     );
                   })}
                 </div>
+
               </div>
             ))}
+          </div>
+        </div>
+      </div>
+      {/* =========================================================
+          7C. YOU VS TMDB & COUNTRIES / LANGUAGES
+          ========================================================= */}
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+        gap: '20px',
+        marginBottom: '24px'
+      }}>
+        {/* Card 3: You vs TMDB Rating Delta */}
+        <div style={{
+          background: '#141a24',
+          border: '1px solid var(--border-subtle)',
+          borderRadius: 'var(--radius-md)',
+          padding: '22px'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Compass size={16} color="var(--accent-cyan)" />
+              <h3 style={{ fontSize: '15px', fontWeight: '800', color: 'var(--text-primary)' }}>
+                You vs TMDB
+              </h3>
+            </div>
+            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+              {youVsTmdb.count} {youVsTmdb.count === 1 ? 'film' : 'films'} rated
+            </span>
+          </div>
+
+          {youVsTmdb.count === 0 ? (
+            <p style={{ fontSize: '13px', color: 'var(--text-muted)', padding: '12px 0' }}>
+              Rate more logged films to compare your scores against TMDb consensus.
+            </p>
+          ) : (
+            <>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '16px' }}>
+                <span style={{
+                  fontSize: '28px',
+                  fontWeight: '900',
+                  color: youVsTmdb.avgDelta >= 0 ? '#10b981' : '#fb3640'
+                }}>
+                  {youVsTmdb.avgDelta >= 0 ? '+' : ''}{youVsTmdb.avgDelta?.toFixed(2)}
+                </span>
+                <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                  avg delta vs TMDb (5-pt scale) across {youVsTmdb.count} films
+                </span>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+                <div>
+                  <div style={{ fontSize: '11px', fontWeight: '800', color: '#10b981', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px' }}>
+                    You rate higher
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {youVsTmdb.topLikes.map((r, i) => (
+                      <div key={`like-${i}`} style={{ fontSize: '12px' }}>
+                        <div style={{ fontWeight: '700', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {r.name} {r.year ? <span style={{ color: 'var(--text-muted)', fontWeight: '500' }}>({r.year})</span> : null}
+                        </div>
+                        <div style={{ color: 'var(--text-secondary)' }}>
+                          You {r.user.toFixed(1)}★ · TMDB {r.tmdb.toFixed(1)}★ · <span style={{ color: '#10b981', fontWeight: '700' }}>+{r.delta.toFixed(1)}</span>
+                        </div>
+                      </div>
+                    ))}
+                    {youVsTmdb.topLikes.length === 0 && <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>None</span>}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '11px', fontWeight: '800', color: '#fb3640', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px' }}>
+                    TMDB rates higher
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {youVsTmdb.topDislikes.map((r, i) => (
+                      <div key={`dis-${i}`} style={{ fontSize: '12px' }}>
+                        <div style={{ fontWeight: '700', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {r.name} {r.year ? <span style={{ color: 'var(--text-muted)', fontWeight: '500' }}>({r.year})</span> : null}
+                        </div>
+                        <div style={{ color: 'var(--text-secondary)' }}>
+                          You {r.user.toFixed(1)}★ · TMDB {r.tmdb.toFixed(1)}★ · <span style={{ color: '#fb3640', fontWeight: '700' }}>{r.delta.toFixed(1)}</span>
+                        </div>
+                      </div>
+                    ))}
+                    {youVsTmdb.topDislikes.length === 0 && <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>None</span>}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Card 4: Countries & Languages */}
+        <div style={{
+          background: '#141a24',
+          border: '1px solid var(--border-subtle)',
+          borderRadius: 'var(--radius-md)',
+          padding: '22px'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Globe size={16} color="var(--accent-gold)" />
+              <h3 style={{ fontSize: '15px', fontWeight: '800', color: 'var(--text-primary)' }}>
+                Countries & Languages
+              </h3>
+            </div>
+            {(originStats.countries.length === 0 && originStats.languages.length === 0) && (
+              <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                Metadata pending — keep watching to hydrate titles
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                <Globe size={12} /> Origin Countries
+              </div>
+              {originStats.countries.length === 0 ? (
+                <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No country data yet.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {originStats.countries.map((c, i) => {
+                    const maxCount = originStats.countries[0]?.count || 1;
+                    return (
+                      <div key={c.name}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '3px' }}>
+                          <span style={{ fontWeight: i === 0 ? '800' : '600', color: 'var(--text-primary)' }}>{c.name}</span>
+                          <span style={{ color: 'var(--text-secondary)' }}>{c.count}</span>
+                        </div>
+                        <div style={{ height: '4px', borderRadius: 'var(--radius-full)', background: '#0e121a', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.max(8, (c.count / maxCount) * 100)}%`, height: '100%', background: 'var(--accent-gold)', borderRadius: 'var(--radius-full)' }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                <Languages size={12} /> Languages
+              </div>
+              {originStats.languages.length === 0 ? (
+                <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No language data yet.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {originStats.languages.map((l, i) => {
+                    const maxCount = originStats.languages[0]?.count || 1;
+                    return (
+                      <div key={l.name}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '3px' }}>
+                          <span style={{ fontWeight: i === 0 ? '800' : '600', color: 'var(--text-primary)' }}>{l.name}</span>
+                          <span style={{ color: 'var(--text-secondary)' }}>{l.count}</span>
+                        </div>
+                        <div style={{ height: '4px', borderRadius: 'var(--radius-full)', background: '#0e121a', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.max(8, (l.count / maxCount) * 100)}%`, height: '100%', background: 'var(--accent-cyan)', borderRadius: 'var(--radius-full)' }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>

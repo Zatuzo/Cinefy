@@ -12,28 +12,36 @@
 }
 
 .cf-main-wrapper {
+  flex: 1;
+  min-width: 0;
   margin-left: 78px;
   width: calc(100% - 78px);
   box-sizing: border-box;
+  overflow-x: clip;
 }
 
 .cf-container {
   max-width: 1680px;
   width: 100%;
   box-sizing: border-box;
-  padding: 24px 32px 40px 32px;
+  margin: 0 auto;
+  padding: 24px 48px 40px 48px;
 }
 
 @media (max-width: 1080px) {
   .cf-container {
-    padding: 16px 20px 100px 20px;
+    padding: 20px 24px 100px 24px;
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 768px) {
   .cf-main-wrapper {
     margin-left: 0;
     width: 100%;
+  }
+
+  .cf-container {
+    padding: 16px 16px 96px 16px;
   }
 }
 
@@ -579,6 +587,7 @@
 .rail-wrapper {
   position: relative;
   width: 100%;
+  min-width: 0;
 }
 
 .rail-arrow-btn {
@@ -725,13 +734,33 @@
 .media-rail {
   overflow-x: auto;
   overflow-y: visible;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.media-rail::-webkit-scrollbar {
+  height: 6px;
+}
+
+.media-rail::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.media-rail::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+
+.media-rail::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .rail-expand-card {
   position: relative;
   flex: 0 0 auto;
   width: 170px;
-  transition: width 0.25s ease;
+  transform-origin: center center;
+  transition: transform 0.25s ease, z-index 0s;
   cursor: pointer;
   user-select: none;
 }
@@ -931,40 +960,58 @@
 
 .rail-rank-badge {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  top: auto;
-  height: 45%;
-  z-index: 2;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
   display: flex;
-  align-items: flex-end;
-  padding-left: 8px;
-  font-size: 32px;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: rgba(8, 10, 15, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 12px;
   font-weight: 900;
-  line-height: 0.9;
-  letter-spacing: -0.04em;
-  color: rgba(255, 255, 255, 0.95);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 2px 8px rgba(0, 0, 0, 0.65);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: #ffffff;
   pointer-events: none;
 }
 
-.rail-rank-badge::before {
-  content: '';
+.rail-expand-dismiss {
   position: absolute;
-  inset: 0;
-  background: linear-gradient(to top, rgba(8, 10, 15, 0.88) 0%, rgba(8, 10, 15, 0.35) 35%, transparent 65%);
-  z-index: -1;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(8, 10, 15, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #cbd5e1;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.rail-expand-dismiss:hover {
+  background: rgba(251, 54, 64, 0.85);
+  color: #ffffff;
 }
 
 @media (hover: hover) {
   .rail-expand-card.is-expanded {
-    width: 320px;
-    z-index: 4;
+    transform: scale(1.22);
+    z-index: 30;
   }
 
   .rail-expand-card--landscape.is-expanded {
-    width: 285px;
+    transform: scale(1.12);
   }
 
   .rail-expand-card.is-expanded .rail-expand-media {

@@ -295,54 +295,51 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
         </div>
       </div>
 
-      {/* 2. Quick-Stats Bar for Filtered Diary */}
-      <div className="diary-stats-ribbon">
-        <div className="diary-stat-pill">
-          <div className="diary-stat-icon" style={{ background: 'var(--accent-ruby-subtle)', color: 'var(--accent-ruby)' }}>
-            <Film size={18} />
-          </div>
-          <div>
-            <div className="diary-stat-label">Diary Logs</div>
-            <div className="diary-stat-value">
-              {filteredMetrics.count} Films
-              {typeof totalWatchedCount === 'number' && totalWatchedCount > diary.length && (
-                <span style={{ fontSize: '12px', fontWeight: '500', color: 'var(--text-secondary)', marginLeft: '6px' }}>
-                  ({totalWatchedCount} Total Watched)
-                </span>
-              )}
-            </div>
-          </div>
+      {/* 2. Slim Stats Bar + Jump to Month */}
+      <div className="diary-stats-ribbon" style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', fontSize: '13px', color: 'var(--text-secondary)' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <Film size={14} style={{ color: 'var(--accent-ruby)' }} />
+            <strong style={{ color: '#ffffff' }}>{filteredMetrics.count}</strong> films
+          </span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <Clock size={14} style={{ color: 'var(--accent-cyan)' }} />
+            <strong style={{ color: '#ffffff' }}>{filteredMetrics.totalHours}h</strong>
+          </span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <Star size={14} fill="currentColor" style={{ color: 'var(--accent-gold)' }} />
+            <strong style={{ color: '#ffffff' }}>{filteredMetrics.avgRating}</strong> avg
+          </span>
+          {filteredMetrics.topGenre && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <Layers size={14} style={{ color: '#a855f7' }} />
+              {filteredMetrics.topGenre}
+            </span>
+          )}
         </div>
 
-        <div className="diary-stat-pill">
-          <div className="diary-stat-icon" style={{ background: 'var(--accent-cyan-subtle)', color: 'var(--accent-cyan)' }}>
-            <Clock size={18} />
-          </div>
-          <div>
-            <div className="diary-stat-label">Screen Time</div>
-            <div className="diary-stat-value">{filteredMetrics.totalHours} hrs</div>
-          </div>
-        </div>
-
-        <div className="diary-stat-pill">
-          <div className="diary-stat-icon" style={{ background: 'var(--accent-gold-subtle)', color: 'var(--accent-gold)' }}>
-            <Star size={18} fill="currentColor" />
-          </div>
-          <div>
-            <div className="diary-stat-label">Average Score</div>
-            <div className="diary-stat-value">★ {filteredMetrics.avgRating}</div>
-          </div>
-        </div>
-
-        <div className="diary-stat-pill">
-          <div className="diary-stat-icon" style={{ background: 'rgba(168, 85, 247, 0.12)', color: '#a855f7' }}>
-            <Layers size={18} />
-          </div>
-          <div>
-            <div className="diary-stat-label">Leading Genre</div>
-            <div className="diary-stat-value">{filteredMetrics.topGenre}</div>
-          </div>
-        </div>
+        {availableMonths.length > 1 && (
+          <select
+            className="diary-filter-select"
+            aria-label="Jump to month"
+            value={selectedMonth}
+            onChange={(e) => {
+              const val = e.target.value;
+              setSelectedMonth(val);
+              if (val !== 'ALL') {
+                setTimeout(() => {
+                  document.getElementById(`diary-month-${val}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 60);
+              }
+            }}
+            style={{ height: '34px', fontSize: '12.5px', minWidth: '165px' }}
+          >
+            <option value="ALL">Jump to month…</option>
+            {availableMonths.map(m => (
+              <option key={m} value={m}>{formatMonthHeader(m)}</option>
+            ))}
+          </select>
+        )}
       </div>
 
       {/* 3. Compact Collapsible Toolbar */}
@@ -502,16 +499,37 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
            VIEW MODE A: CONTINUOUS MONTH-BY-MONTH POSTER GRID
            ========================================================= */
         <div style={{ display: 'flex', flexDirection: 'column', gap: '36px' }}>
-          {visibleMonthSections.map(section => (
-            <div key={section.monthKey} className="diary-month-group">
-              {/* Month Section Header */}
-              <div className="section-header" style={{ marginBottom: '16px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          {visibleMonthSections.map(section => {
+            const mMins = section.films.reduce((acc, f) => acc + (f.runtime || f.Runtime || 110), 0);
+            const mHours = Math.round(mMins / 60);
+            const mRated = section.films.filter(f => f.rating || f.Rating);
+            const mAvg = mRated.length > 0
+              ? (mRated.reduce((acc, f) => acc + Number(f.rating || f.Rating), 0) / mRated.length).toFixed(1)
+              : null;
+
+            return (
+            <div key={section.monthKey} id={`diary-month-${section.monthKey}`} className="diary-month-group">
+              {/* Sticky Month Section Header */}
+              <div
+                className="section-header"
+                style={{
+                  position: 'sticky',
+                  top: 0,
+                  zIndex: 10,
+                  marginBottom: '16px',
+                  padding: '10px 0',
+                  background: 'rgba(11, 13, 20, 0.88)',
+                  backdropFilter: 'blur(10px)',
+                  WebkitBackdropFilter: 'blur(10px)',
+                  borderBottom: '1px solid var(--border-subtle)'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <h2 className="section-title" style={{ fontSize: '18px' }}>
                     {section.monthTitle}
                   </h2>
-                  <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '700' }}>
-                    ({section.films.length} {section.films.length === 1 ? 'film' : 'films'})
+                  <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontWeight: '700' }}>
+                    · {section.films.length} {section.films.length === 1 ? 'film' : 'films'} · {mHours}h{mAvg ? ` · avg ${mAvg}★` : ''}
                   </span>
                 </div>
               </div>
@@ -524,19 +542,50 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
               }}>
                 {section.films.map((film, fIdx) => {
                   const dateLabel = formatCardDate(film.date || film.Watched_Date || film.Date);
+                  const isLiked = Boolean(film.liked || film.Liked);
+                  const isRewatch = Boolean(film.rewatch || film.Rewatch === 'Yes' || film.Rewatch === true);
+                  const hasReview = Boolean(film.review && String(film.review).trim().length > 0);
 
                   return (
-                    <MovieCard
+                    <div
                       key={film.id || `${film.name || film.Name || film.title}-${film.date || film.Watched_Date || film.Date}-${fIdx}`}
-                      movie={film}
-                      onSelect={onSelectMovie}
-                      badge={dateLabel}
-                    />
+                      style={{ position: 'relative' }}
+                    >
+                      <MovieCard
+                        movie={film}
+                        onSelect={onSelectMovie}
+                        badge={dateLabel}
+                      />
+                      {(isLiked || isRewatch || hasReview) && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            top: '8px',
+                            right: '8px',
+                            display: 'flex',
+                            gap: '4px',
+                            zIndex: 5,
+                            pointerEvents: 'none'
+                          }}
+                        >
+                          {isLiked && (
+                            <span title="Liked" style={{ background: 'rgba(10,12,20,0.82)', color: '#fb3640', borderRadius: '999px', padding: '2px 5px', fontSize: '10px', fontWeight: 800 }}>♥</span>
+                          )}
+                          {isRewatch && (
+                            <span title="Rewatch" style={{ background: 'rgba(10,12,20,0.82)', color: '#38bdf8', borderRadius: '999px', padding: '2px 5px', fontSize: '10px', fontWeight: 800 }}>↻</span>
+                          )}
+                          {hasReview && (
+                            <span title="Has Review" style={{ background: 'rgba(10,12,20,0.82)', color: '#f59e0b', borderRadius: '999px', padding: '2px 5px', fontSize: '10px', fontWeight: 800 }}>✎</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       ) : (
         /* =========================================================

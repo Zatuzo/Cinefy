@@ -570,8 +570,15 @@ export default function QuickLogModal({
   // Status State
   const [isSearching, setIsSearching] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDeleteLogId, setConfirmDeleteLogId] = useState(null);
   const [deleteSuccess, setDeleteSuccess] = useState(false);
+
+  // Auto-clear inline delete confirmation
+  useEffect(() => {
+    if (!confirmDeleteLogId) return undefined;
+    const t = setTimeout(() => setConfirmDeleteLogId(null), 4000);
+    return () => clearTimeout(t);
+  }, [confirmDeleteLogId]);
 
   const modalRef = useRef(null);
 
@@ -599,7 +606,7 @@ export default function QuickLogModal({
     if (isOpen) {
       setNavStack([{ type: 'film', data: initialMovie }]);
       setSelectedPerson(null);
-      setConfirmDelete(false);
+      setConfirmDeleteLogId(null);
       setDeleteSuccess(false);
       setSavedSuccess(false);
     }
@@ -736,7 +743,7 @@ export default function QuickLogModal({
     setReview('');
     setWatchDate(new Date().toISOString().split('T')[0]);
     setIsRewatch(movieLogs.length > 0);
-    setConfirmDelete(false);
+    setConfirmDeleteLogId(null);
     setIsReviewOpen(false);
   };
 
@@ -749,7 +756,7 @@ export default function QuickLogModal({
     setWatchDate(log.date || log.Watched_Date || log.Date || new Date().toISOString().split('T')[0]);
     setIsFavorite(Boolean(log.isFavorite || log.liked));
     setIsRewatch(Boolean(log.rewatch));
-    setConfirmDelete(false);
+    setConfirmDeleteLogId(null);
     setIsReviewOpen(true);
   };
 
@@ -820,6 +827,15 @@ export default function QuickLogModal({
       poster: enrichedData?.poster || selectedMovie.posterUrl || selectedMovie.poster || selectedMovie.Poster || null,
       runtime: enrichedData?.runtime || selectedMovie.runtime || selectedMovie.Runtime || 115,
       tagline: enrichedData?.tagline || selectedMovie.tagline || '',
+      tmdbId: enrichedData?.tmdbId || selectedMovie.tmdbId || (typeof selectedMovie.id === 'number' ? selectedMovie.id : null),
+      directors: enrichedData?.directors || selectedMovie.directors || undefined,
+      directorCredits: enrichedData?.directorCredits || selectedMovie.directorCredits || undefined,
+      genres: enrichedData?.genres || undefined,
+      productionCountries: enrichedData?.productionCountries || selectedMovie.productionCountries || undefined,
+      originCountry: enrichedData?.originCountry || selectedMovie.originCountry || undefined,
+      originalLanguage: enrichedData?.originalLanguage || selectedMovie.originalLanguage || undefined,
+      spokenLanguages: enrichedData?.spokenLanguages || selectedMovie.spokenLanguages || undefined,
+      voteAverage: enrichedData?.voteAverage || selectedMovie.voteAverage || selectedMovie.rating || undefined,
       isFavorite,
       rewatch: isRewatch || (!isEditing && movieLogs.length > 0),
       decade,
@@ -833,16 +849,16 @@ export default function QuickLogModal({
     }, 600);
   };
 
-  // Handle Delete Log
-  const handleDelete = () => {
-    if (!selectedMovie || !onDeleteFilm) return;
-    onDeleteFilm(selectedMovie, activeLogId);
+  // Handle Delete Log (any screening entry)
+  const handleDelete = (logId = activeLogId) => {
+    if (!selectedMovie || !onDeleteFilm || !logId) return;
+    onDeleteFilm(selectedMovie, logId);
     setDeleteSuccess(true);
     setTimeout(() => {
       setDeleteSuccess(false);
-      setConfirmDelete(false);
+      setConfirmDeleteLogId(null);
       if (movieLogs.length > 1) {
-        const remaining = movieLogs.filter(m => m.id !== activeLogId);
+        const remaining = movieLogs.filter(m => m.id !== logId);
         if (remaining.length > 0) {
           handleSelectScreeningToEdit(remaining[0]);
           return;
@@ -1362,7 +1378,7 @@ export default function QuickLogModal({
                   marginTop: '-56px',
                   background: 'linear-gradient(180deg, #182234 0%, #0d121c 100%)'
                 }}>
-                  {filmBackdrop && (
+                  {!isPlaying && filmBackdrop && (
                     <img
                       src={filmBackdrop}
                       alt=""
@@ -2036,46 +2052,78 @@ export default function QuickLogModal({
                                     </div>
 
                                     {/* Action Buttons for this specific screening */}
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleSelectScreeningToEdit(log)}
-                                        style={{
-                                          background: isSelected ? 'var(--accent-ruby)' : 'rgba(255, 255, 255, 0.06)',
-                                          border: 'none',
-                                          color: '#ffffff',
-                                          borderRadius: '4px',
-                                          padding: '3px 8px',
-                                          fontSize: '11.5px',
-                                          fontWeight: '700',
-                                          cursor: 'pointer',
-                                          transition: 'all 0.15s ease'
-                                        }}
-                                      >
-                                        {isSelected ? 'Editing' : 'Edit'}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (window.confirm(`Delete screening from ${formatLogDate(log.date)}?`)) {
-                                            onDeleteFilm(selectedMovie, log.id);
-                                            if (activeLogId === log.id) setActiveLogId(null);
-                                          }
-                                        }}
-                                        style={{
-                                          background: 'transparent',
-                                          border: 'none',
-                                          color: 'var(--text-dim)',
-                                          padding: '3px 5px',
-                                          cursor: 'pointer'
-                                        }}
-                                        title="Delete this screening"
-                                        onMouseEnter={(e) => { e.currentTarget.style.color = '#ff5e66'; }}
-                                        onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-dim)'; }}
-                                      >
-                                        <Trash2 size={13} />
-                                      </button>
-                                    </div>
+                                    {confirmDeleteLogId === log.id ? (
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDelete(log.id)}
+                                          style={{
+                                            background: 'var(--accent-ruby)',
+                                            border: 'none',
+                                            color: '#ffffff',
+                                            borderRadius: '4px',
+                                            padding: '3px 8px',
+                                            fontSize: '11px',
+                                            fontWeight: '800',
+                                            cursor: 'pointer'
+                                          }}
+                                        >
+                                          Delete?
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteLogId(null)}
+                                          style={{
+                                            background: 'rgba(255,255,255,0.06)',
+                                            border: 'none',
+                                            color: 'var(--text-muted)',
+                                            borderRadius: '4px',
+                                            padding: '3px 8px',
+                                            fontSize: '11px',
+                                            fontWeight: '700',
+                                            cursor: 'pointer'
+                                          }}
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleSelectScreeningToEdit(log)}
+                                          style={{
+                                            background: isSelected ? 'var(--accent-ruby)' : 'rgba(255, 255, 255, 0.06)',
+                                            border: 'none',
+                                            color: '#ffffff',
+                                            borderRadius: '4px',
+                                            padding: '3px 8px',
+                                            fontSize: '11.5px',
+                                            fontWeight: '700',
+                                            cursor: 'pointer',
+                                            transition: 'all 0.15s ease'
+                                          }}
+                                        >
+                                          {isSelected ? 'Selected' : 'Edit'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteLogId(log.id)}
+                                          style={{
+                                            background: 'transparent',
+                                            border: 'none',
+                                            color: 'var(--text-dim)',
+                                            padding: '3px 5px',
+                                            cursor: 'pointer'
+                                          }}
+                                          title="Delete this screening"
+                                          onMouseEnter={(e) => { e.currentTarget.style.color = '#ff5e66'; }}
+                                          onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-dim)'; }}
+                                        >
+                                          <Trash2 size={13} />
+                                        </button>
+                                      </div>
+                                    )}
                                   </div>
 
                                   {log.review && (
@@ -2223,23 +2271,22 @@ export default function QuickLogModal({
                         </div>
                       )}
 
-                      {/* Where to Stream / Rent */}
+                      {/* Where to Watch — grouped by Stream / Rent / Buy */}
                       {(() => {
                         const wp = richDetails?.watchProviders;
-                        const providers = [
-                          ...(wp?.flatrate || []),
-                          ...(wp?.rent || []),
-                          ...(wp?.buy || [])
-                        ];
-                        const uniqueProviders = [];
-                        const seenIds = new Set();
-                        for (const p of providers) {
-                          if (p?.logoUrl && !seenIds.has(p.id)) {
-                            seenIds.add(p.id);
-                            uniqueProviders.push(p);
-                          }
-                        }
-                        if (uniqueProviders.length === 0) return null;
+                        if (!wp) return null;
+                        const groups = [
+                          { key: 'flatrate', label: 'Stream', items: wp.flatrate || [] },
+                          { key: 'rent', label: 'Rent', items: wp.rent || [] },
+                          { key: 'buy', label: 'Buy', items: wp.buy || [] }
+                        ]
+                          .map((g) => ({
+                            ...g,
+                            items: g.items.filter((p, i, arr) => p?.logoUrl && arr.findIndex((x) => x?.id === p?.id) === i)
+                          }))
+                          .filter((g) => g.items.length > 0);
+                        if (groups.length === 0) return null;
+                        const multiGroup = groups.length > 1;
                         return (
                           <div style={{
                             marginBottom: '14px',
@@ -2261,26 +2308,35 @@ export default function QuickLogModal({
                                 textTransform: 'uppercase',
                                 color: 'var(--text-muted)'
                               }}>
-                                Where to Stream / Rent ({watchRegion})
+                                Where to Watch ({watchRegion})
                               </span>
                             </div>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                              {uniqueProviders.slice(0, 8).map((p) => (
-                                <img
-                                  key={p.id}
-                                  src={p.logoUrl}
-                                  alt={p.name}
-                                  title={p.name}
-                                  style={{
-                                    width: '28px',
-                                    height: '28px',
-                                    borderRadius: '6px',
-                                    objectFit: 'cover',
-                                    border: '1px solid rgba(255,255,255,0.1)'
-                                  }}
-                                />
-                              ))}
-                            </div>
+                            {groups.map((group, gi) => (
+                              <div key={group.key} style={{ marginBottom: gi === groups.length - 1 ? 0 : '8px' }}>
+                                {multiGroup && (
+                                  <div style={{ fontSize: '10px', fontWeight: '700', letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--text-dim)', marginBottom: '4px' }}>
+                                    {group.label}
+                                  </div>
+                                )}
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                  {group.items.slice(0, 8).map((p) => (
+                                    <img
+                                      key={`${group.key}-${p.id}`}
+                                      src={p.logoUrl}
+                                      alt={p.name}
+                                      title={multiGroup ? `${p.name} (${group.label})` : p.name}
+                                      style={{
+                                        width: '28px',
+                                        height: '28px',
+                                        borderRadius: '6px',
+                                        objectFit: 'cover',
+                                        border: '1px solid rgba(255,255,255,0.1)'
+                                      }}
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
                           </div>
                         );
                       })()}
@@ -2326,6 +2382,20 @@ export default function QuickLogModal({
                                   ? `${Number(activeDisplayRating).toFixed(1)} / 5.0`
                                   : 'Unrated'}
                               </span>
+                              {(() => {
+                                const yourRating = rating !== null && rating > 0 ? Number(rating) : null;
+                                const rawTmdb = Number(filmVoteAverage) || 0;
+                                if (!yourRating || rawTmdb <= 0) return null;
+                                const tmdbFive = rawTmdb > 5 ? rawTmdb / 2 : rawTmdb;
+                                const delta = yourRating - tmdbFive;
+                                const deltaColor = delta > 0.05 ? '#4ade80' : delta < -0.05 ? '#f87171' : 'var(--text-muted)';
+                                const deltaLabel = delta > 0.05 ? `+${delta.toFixed(2)}` : delta < -0.05 ? delta.toFixed(2) : '±0.00';
+                                return (
+                                  <span style={{ fontSize: '10.5px', fontWeight: '700', color: deltaColor }} title={`TMDb crowd: ${tmdbFive.toFixed(1)} stars`}>
+                                    {deltaLabel} vs crowd
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </div>
                         </div>
@@ -2485,76 +2555,7 @@ export default function QuickLogModal({
                           </>
                         )}
                       </button>
-                        {/* Delete Log Option (if editing a specific screening) */}
-                        {isEditing ? (
-                          !confirmDelete ? (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDelete(true)}
-                              style={{
-                                width: '100%',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: '6px',
-                                background: 'transparent',
-                                border: '1px solid rgba(251, 54, 64, 0.3)',
-                                color: '#ff5e66',
-                                borderRadius: 'var(--radius-sm)',
-                                padding: '8px 0',
-                                fontSize: '12px',
-                                fontWeight: '700',
-                                cursor: 'pointer',
-                                transition: 'all 0.15s ease'
-                              }}
-                              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(251, 54, 64, 0.12)'; }}
-                              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-                            >
-                              <Trash2 size={13} />
-                              <span>Delete This Screening</span>
-                            </button>
-                          ) : (
-                            <div style={{ display: 'flex', gap: '6px' }}>
-                              <button
-                                type="button"
-                                onClick={handleDelete}
-                                style={{
-                                  flex: 1,
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  gap: '4px',
-                                  background: 'var(--accent-ruby)',
-                                  border: 'none',
-                                  color: '#ffffff',
-                                  borderRadius: 'var(--radius-sm)',
-                                  padding: '8px 0',
-                                  fontSize: '12px',
-                                  fontWeight: '800',
-                                  cursor: 'pointer'
-                                }}
-                              >
-                                <Trash2 size={13} />
-                                <span>Confirm Delete?</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDelete(false)}
-                                style={{
-                                  background: 'rgba(255,255,255,0.06)',
-                                  border: 'none',
-                                  color: 'var(--text-muted)',
-                                  borderRadius: 'var(--radius-sm)',
-                                  padding: '0 10px',
-                                  fontSize: '12px',
-                                  cursor: 'pointer'
-                                }}
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          )
-                        ) : (
+                        {!isEditing && (
                           <button
                             type="button"
                             onClick={() => setNavStack([{ type: 'film', data: null }])}
@@ -2574,26 +2575,6 @@ export default function QuickLogModal({
                             Find Another Film
                           </button>
                         )}
-                      </div>
-
-                      {/* Structured Facts */}
-                      <div className="dossier-facts-list">
-                        <div className="dossier-fact-row">
-                          <span className="dossier-fact-label">Director</span>
-                          <span className="dossier-fact-value">{filmDirector || 'Unknown'}</span>
-                        </div>
-                        <div className="dossier-fact-row">
-                          <span className="dossier-fact-label">Runtime</span>
-                          <span className="dossier-fact-value">{filmRuntime ? `${filmRuntime} min` : 'N/A'}</span>
-                        </div>
-                        <div className="dossier-fact-row">
-                          <span className="dossier-fact-label">Release</span>
-                          <span className="dossier-fact-value">{filmYear || 'N/A'}</span>
-                        </div>
-                        <div className="dossier-fact-row">
-                          <span className="dossier-fact-label">Genres</span>
-                          <span className="dossier-fact-value">{filmGenres.join(', ')}</span>
-                        </div>
                       </div>
                     </form>
 

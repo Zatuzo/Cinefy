@@ -243,6 +243,7 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
       decade,
       rewatch,
       director: row['Director'] || '',
+      directors: (row['Director'] || '').split(',').map(s => s.trim()).filter(Boolean),
       genre: row['Genres'] || row['Genre'] || '',
       overview: row['Overview'] || '',
       poster: null,
@@ -281,6 +282,7 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
           decade: year ? `${Math.floor(year / 10) * 10}s` : 'N/A',
           rewatch: false,
           director: r['Director'] || '',
+          directors: (r['Director'] || '').split(',').map(s => s.trim()).filter(Boolean),
           genre: r['Genres'] || r['Genre'] || '',
           overview: '',
           poster: null,
@@ -323,6 +325,7 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
       rating: rating || null,
       decade: year ? `${Math.floor(year / 10) * 10}s` : 'N/A',
       director: row['Director'] || '',
+      directors: (row['Director'] || '').split(',').map(s => s.trim()).filter(Boolean),
       genre: row['Genres'] || row['Genre'] || '',
       overview: row['Overview'] || '',
       poster: null
@@ -376,15 +379,25 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
       const name = (row['Name'] || row['name'] || row['Title'] || '').trim();
       const year = parseInt(row['Year'] || row['year'], 10) || null;
 
+      const findDateField = (r) => {
+        const targets = new Set(['date', 'date added', 'date_added', 'added']);
+        for (const key of Object.keys(r)) {
+          const clean = key.replace(/^\uFEFF/, '').trim().toLowerCase();
+          if (targets.has(clean) && r[key]) return r[key].trim();
+        }
+        return null;
+      };
+
       return {
         id: `watch_${i + 1}_${Date.now()}`,
         name,
         year,
         director: row['Director'] || '',
+        directors: (row['Director'] || '').split(',').map(s => s.trim()).filter(Boolean),
         genre: row['Genres'] || row['Genre'] || '',
         overview: row['Overview'] || '',
         poster: null,
-        dateAdded: row['Date'] || row['date'] || row['Date Added'] || row['date_added'] || row['Added'] || null
+        dateAdded: findDateField(row)
       };
     });
   // 3. Optional incremental re-import: drop rows already present in the user's library

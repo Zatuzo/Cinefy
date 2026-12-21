@@ -203,6 +203,7 @@ export default function App() {
 
   const [currentTab, setCurrentTab] = useState('home');
   const [activeMix, setActiveMix] = useState(null);
+  const [watchlistPreset, setWatchlistPreset] = useState(null);
 
   // Modals
   const [isQuickLogOpen, setIsQuickLogOpen] = useState(false);
@@ -213,6 +214,30 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [lastBackupAt, setLastBackupAt] = useState(() => {
+    try { return localStorage.getItem('cinefy_last_backup_at') || null; } catch { return null; }
+  });
+  const [logsSinceBackup, setLogsSinceBackup] = useState(() => {
+    try { return Number(localStorage.getItem('cinefy_logs_since_backup') || 0) || 0; } catch { return 0; }
+  });
+  const [lastImportAt, setLastImportAt] = useState(() => {
+    try { return localStorage.getItem('cinefy_last_import_at') || null; } catch { return null; }
+  });
+  const [lastImportAdded, setLastImportAdded] = useState(() => {
+    try { return Number(localStorage.getItem('cinefy_last_import_added') || 0) || 0; } catch { return 0; }
+  });
+  const [enrichmentProgress, setEnrichmentProgress] = useState({ done: 0, total: 0 });
+  const [enrichmentPaused, setEnrichmentPaused] = useState(false);
+  const enrichmentPausedRef = useRef(false);
+  useEffect(() => { enrichmentPausedRef.current = enrichmentPaused; }, [enrichmentPaused]);
+
+  // Request persistent storage in HTTPS contexts to reduce IndexedDB eviction risk
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.isSecureContext || !navigator.storage?.persist) return;
+    navigator.storage.persisted?.().then((alreadyPersisted) => {
+      if (!alreadyPersisted) navigator.storage.persist?.();
+    }).catch(() => {});
+  }, []);
   const diaryRef = useRef(diary);
   const watchlistRef = useRef(watchlist);
   const libraryModeRef = useRef(libraryMode);
@@ -771,6 +796,13 @@ export default function App() {
         genre: item.genre || item.Genre || meta.genre || 'Cinema',
         genres: (Array.isArray(item.genres) && item.genres.length > 0) ? item.genres : (meta.genres || ['Cinema']),
         director: item.director || item.Director || meta.director || '',
+        directors: (Array.isArray(item.directors) && item.directors.length > 0) ? item.directors : (meta.directors || undefined),
+        directorCredits: (Array.isArray(item.directorCredits) && item.directorCredits.length > 0) ? item.directorCredits : (meta.directorCredits || undefined),
+        productionCountries: (Array.isArray(item.productionCountries) && item.productionCountries.length > 0) ? item.productionCountries : (meta.productionCountries || undefined),
+        originCountry: item.originCountry || meta.originCountry || undefined,
+        originalLanguage: item.originalLanguage || meta.originalLanguage || undefined,
+        spokenLanguages: (Array.isArray(item.spokenLanguages) && item.spokenLanguages.length > 0) ? item.spokenLanguages : (meta.spokenLanguages || undefined),
+        voteAverage: item.voteAverage || item.vote_average || meta.voteAverage || undefined,
         runtime: resolvedRuntime,
         poster: item.poster || meta.poster || null,
         backdrop: item.backdrop || meta.backdrop || null,
@@ -779,7 +811,7 @@ export default function App() {
       };
       // Avoid churning state/IndexedDB when the merge produced no new fields
       const keys = Object.keys(next);
-      const changed = keys.some((k) => next[k] !== item[k]) || keys.length !== Object.keys(item).length;
+      const changed = keys.some((k) => next[k] !== item[k]);
       return changed ? next : item;
     };
 
@@ -805,10 +837,20 @@ export default function App() {
         });
         return changed ? next : prev;
       });
+      setWatchedCatalog((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          const meta = updatesMap.get(getEntryKey(item));
+          if (!meta || !needsHydration(item)) return item;
+          changed = true;
+          return mergeMeta(item, meta);
+        });
+        return changed ? next : prev;
+      });
     };
 
     const candidates = new Map();
-    for (const item of [...diary, ...watchlist]) {
+    for (const item of [...diary, ...watchlist, ...watchedCatalog]) {
       if (!needsHydration(item)) continue;
       const key = getEntryKey(item);
       if (!hydratedKeysRef.current.has(key) && !candidates.has(key)) {
@@ -834,12 +876,22 @@ export default function App() {
       applyUpdates(cachedUpdates);
     }
 
-    if (uncached.length === 0) return undefined;
+    if (uncached.length === 0) {
+      setEnrichmentProgress({ done: 0, total: 0 });
+      return undefined;
+    }
+
+    setEnrichmentProgress({ done: 0, total: uncached.length });
 
     // 2. Hydrate uncached films in batches of 5 with 600ms delay
     (async () => {
       const BATCH_SIZE = 5;
+      let done = 0;
       for (let i = 0; i < uncached.length; i += BATCH_SIZE) {
+        if (cancelled) break;
+        while (enrichmentPausedRef.current && !cancelled) {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
         if (cancelled) break;
         const batch = uncached.slice(i, i + BATCH_SIZE);
         const batchUpdates = new Map();
@@ -856,17 +908,22 @@ export default function App() {
             }
           })
         );
+        done += batch.length;
+        setEnrichmentProgress({ done: Math.min(done, uncached.length), total: uncached.length });
         applyUpdates(batchUpdates);
         if (i + BATCH_SIZE < uncached.length && !cancelled) {
           await new Promise((resolve) => setTimeout(resolve, 600));
         }
+      }
+      if (!cancelled) {
+        setEnrichmentProgress({ done: uncached.length, total: uncached.length });
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [diary, watchlist]);
+  }, [diary, watchlist, watchedCatalog]);
 
   // CRUD: Save or Log Film (Supports both editing a specific screening AND logging new rewatches)
   const handleSaveFilm = (filmData, isEditing = false, entryIdToUpdate = null) => {
@@ -981,7 +1038,7 @@ export default function App() {
     }
   };
 
-  const handleDataLoaded = (newDiary, newWatchlist, importedProfile = null, newWatchedOnly = []) => {
+  const handleDataLoaded = (newDiary, newWatchlist, importedProfile = null, newWatchedOnly = [], addedCount = 0) => {
     const cleanDiary = (newDiary || []).filter((e) => e?.name && e.name.trim().toLowerCase() !== 'untitled');
     const cleanWatchlist = (newWatchlist || []).filter((e) => e?.name && e.name.trim().toLowerCase() !== 'untitled');
     const cleanWatched = (newWatchedOnly || []).filter((e) => e?.name && e.name.trim().toLowerCase() !== 'untitled');
@@ -991,6 +1048,15 @@ export default function App() {
     setWatchedCatalog(cleanWatched);
     if (cleanWatchlist.length > 0) {
       setWatchlist(cleanWatchlist);
+    }
+    const nowIso = new Date().toISOString();
+    setLastImportAt(nowIso);
+    setLastImportAdded(Number(addedCount) || 0);
+    try {
+      localStorage.setItem('cinefy_last_import_at', nowIso);
+      localStorage.setItem('cinefy_last_import_added', String(Number(addedCount) || 0));
+    } catch {
+      // ignore storage errors
     }
     if (importedProfile) {
       try {
@@ -1050,22 +1116,31 @@ export default function App() {
   };
 
   const handleExportBackup = () => {
+    const nowIso = new Date().toISOString();
     const payload = {
       diary,
       watchlist,
-      exportedAt: new Date().toISOString()
+      exportedAt: nowIso
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `cinefy-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `cinefy-backup-${nowIso.slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    setLastBackupAt(nowIso);
+    setLogsSinceBackup(0);
+    try {
+      localStorage.setItem('cinefy_last_backup_at', nowIso);
+      localStorage.setItem('cinefy_logs_since_backup', '0');
+    } catch {
+      // ignore storage errors
+    }
   };
 
-  const handleExportLetterboxd = () => {
-    downloadLetterboxdCsv(diary);
+  const handleExportLetterboxd = (sinceDate) => {
+    return downloadLetterboxdCsv(diary, undefined, { sinceDate });
   };
 
   const handleOpenQuickLog = (film = null) => {
@@ -1076,6 +1151,11 @@ export default function App() {
   const handleSelectMix = (mix) => {
     setActiveMix(mix);
     setCurrentTab('mixes');
+  };
+
+  const handleNavigateWatchlist = (preset = {}) => {
+    setWatchlistPreset({ ...preset });
+    setCurrentTab('watchlist');
   };
 
   return (
@@ -1093,7 +1173,16 @@ export default function App() {
         libraryMode={libraryMode}
         onSelectMovie={(m) => handleOpenQuickLog(m)}
         totalFilms={diary.length}
+        watchedCount={totalWatchedCount}
+        diaryCount={diary.length}
         watchlistCount={watchlist.length}
+        lastBackupAt={lastBackupAt}
+        logsSinceBackup={logsSinceBackup}
+        lastImportAt={lastImportAt}
+        lastImportAdded={lastImportAdded}
+        enrichmentProgress={enrichmentProgress}
+        enrichmentPaused={enrichmentPaused}
+        onToggleEnrichmentPause={() => setEnrichmentPaused((prev) => !prev)}
         user={user}
         isSyncing={isSyncing}
         lastSyncedAt={lastSyncedAt}
@@ -1144,6 +1233,7 @@ export default function App() {
         {currentTab === 'watchlist' && (
           <WatchlistView
             watchlist={watchlist}
+            preset={watchlistPreset}
             diary={[...diary, ...watchedCatalog]}
             userId={user?.id}
             onSelectMovie={handleOpenQuickLog}
@@ -1171,8 +1261,10 @@ export default function App() {
         {currentTab === 'analytics' && (
           <AnalyticsView
             diary={diary}
+            watchedCatalog={watchedCatalog}
             watchlist={watchlist}
             onSelectMovie={handleOpenQuickLog}
+            onNavigateWatchlist={handleNavigateWatchlist}
           />
         )}
         </Suspense>

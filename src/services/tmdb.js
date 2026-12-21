@@ -157,10 +157,32 @@ export function getCachedMovieMetadata(name, year) {
   return initCacheMap().get(cacheKey) || null;
 }
 
+// Normalize TMDb production_countries / spoken_languages payloads into plain arrays
+function mapProductionCountries(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map(c => c?.name || c?.iso_3166_1).filter(Boolean);
+}
+
+function mapSpokenLanguages(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map(l => l?.english_name || l?.name).filter(Boolean);
+}
+
+function mapDirectorCredits(crew) {
+  if (!Array.isArray(crew)) return [];
+  return crew
+    .filter(c => c?.job === 'Director' && c?.name)
+    .map(c => ({
+      id: c.id ?? null,
+      name: c.name,
+      profileUrl: c.profile_path ? `${TMDB_IMAGE_BASE}${c.profile_path}` : null
+    }));
+}
+
 export async function fetchMovieMetadataByName(name, year) {
   const sanitized = sanitizeTitle(name);
   if (!sanitized || !TMDB_API_KEY) {
-    return { director: '', genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [] };
+    return { director: '', directors: [], directorCredits: [], genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [], productionCountries: [], originCountry: '', originalLanguage: '', spokenLanguages: [] };
   }
 
   const cleanName = sanitized.toLowerCase();
@@ -182,7 +204,7 @@ export async function fetchMovieMetadataByName(name, year) {
       const data = await res.json();
       const firstMatch = (data.results || [])[0];
       if (!firstMatch) {
-        return { director: '', genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [] };
+        return { director: '', directors: [], directorCredits: [], genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [], productionCountries: [], originCountry: '', originalLanguage: '', spokenLanguages: [] };
       }
 
       const detailUrl = `${TMDB_BASE_URL}/movie/${firstMatch.id}?api_key=${TMDB_API_KEY}&append_to_response=credits`;
@@ -190,10 +212,10 @@ export async function fetchMovieMetadataByName(name, year) {
       const detailData = await detailRes.json();
 
       const crew = detailData.credits?.crew || [];
-      const directorCrew = crew.filter(c => c.job === 'Director');
-      const directors = directorCrew.map(c => c.name);
+      const directorCredits = mapDirectorCredits(crew);
+      const directors = directorCredits.map(c => c.name);
       const director = directors.length > 0 ? directors.join(', ') : '';
-      const directorId = directorCrew[0]?.id || null;
+      const directorId = directorCredits[0]?.id ?? null;
       const genreList = (detailData.genres || []).map(g => g.name);
       const genres = genreList.join(', ') || 'Cinema';
       const poster = detailData.poster_path ? `${TMDB_IMAGE_BASE}${detailData.poster_path}` : (firstMatch.poster_path ? `${TMDB_IMAGE_BASE}${firstMatch.poster_path}` : null);
@@ -214,6 +236,8 @@ export async function fetchMovieMetadataByName(name, year) {
         title: detailData.title || firstMatch.title || name,
         year: detailData.release_date ? parseInt(detailData.release_date.split('-')[0], 10) : year,
         director,
+        directors,
+        directorCredits,
         directorId,
         genre: genres,
         genres: genreList.length > 0 ? genreList : ['Cinema'],
@@ -224,7 +248,11 @@ export async function fetchMovieMetadataByName(name, year) {
         runtime,
         voteAverage,
         voteCount,
-        cast
+        cast,
+        productionCountries: mapProductionCountries(detailData.production_countries),
+        originCountry: detailData.origin_country || mapProductionCountries(detailData.production_countries)[0] || '',
+        originalLanguage: detailData.original_language || '',
+        spokenLanguages: mapSpokenLanguages(detailData.spoken_languages)
       };
 
       cache[cacheKey] = result;
@@ -232,7 +260,7 @@ export async function fetchMovieMetadataByName(name, year) {
       return result;
     } catch (err) {
       console.warn('TMDb metadata fetch failed:', err);
-      return { director: '', genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [] };
+      return { director: '', directors: [], directorCredits: [], genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [], productionCountries: [], originCountry: '', originalLanguage: '', spokenLanguages: [] };
     } finally {
       inFlightMetadata.delete(cacheKey);
     }
@@ -255,10 +283,10 @@ export async function fetchMovieDetailsById(tmdbId) {
     const detailData = await res.json();
 
     const crew = detailData.credits?.crew || [];
-    const directorCrew = crew.filter(c => c.job === 'Director');
-    const directors = directorCrew.map(c => c.name);
+    const directorCredits = mapDirectorCredits(crew);
+    const directors = directorCredits.map(c => c.name);
     const director = directors.length > 0 ? directors.join(', ') : '';
-    const directorId = directorCrew[0]?.id || null;
+    const directorId = directorCredits[0]?.id ?? null;
     const genreList = (detailData.genres || []).map(g => g.name);
     const poster = detailData.poster_path ? `${TMDB_IMAGE_BASE}${detailData.poster_path}` : null;
     const backdrop = detailData.backdrop_path ? `${TMDB_BACKDROP_BASE}${detailData.backdrop_path}` : null;
@@ -274,6 +302,8 @@ export async function fetchMovieDetailsById(tmdbId) {
       title: detailData.title || detailData.original_title,
       year: detailData.release_date ? parseInt(detailData.release_date.split('-')[0], 10) : null,
       director,
+      directors,
+      directorCredits,
       directorId,
       genre: genreList.join(', ') || 'Cinema',
       genres: genreList.length > 0 ? genreList : ['Cinema'],
@@ -284,7 +314,11 @@ export async function fetchMovieDetailsById(tmdbId) {
       runtime: detailData.runtime || 110,
       voteAverage: detailData.vote_average ? Number(detailData.vote_average.toFixed(1)) : 0,
       voteCount: detailData.vote_count || 0,
-      cast
+      cast,
+      productionCountries: mapProductionCountries(detailData.production_countries),
+      originCountry: detailData.origin_country || mapProductionCountries(detailData.production_countries)[0] || '',
+      originalLanguage: detailData.original_language || '',
+      spokenLanguages: mapSpokenLanguages(detailData.spoken_languages)
     };
 
     cache[cacheKey] = result;
@@ -296,12 +330,102 @@ export async function fetchMovieDetailsById(tmdbId) {
   }
 }
 
+const REGIONS_CACHE_KEY = 'cinefy_watch_regions_v1';
+
+export const FALLBACK_WATCH_REGIONS = [
+  { iso_3166_1: 'ID', english_name: 'Indonesia' },
+  { iso_3166_1: 'US', english_name: 'United States' },
+  { iso_3166_1: 'GB', english_name: 'United Kingdom' },
+  { iso_3166_1: 'JP', english_name: 'Japan' },
+  { iso_3166_1: 'AU', english_name: 'Australia' },
+  { iso_3166_1: 'CA', english_name: 'Canada' },
+  { iso_3166_1: 'DE', english_name: 'Germany' },
+  { iso_3166_1: 'FR', english_name: 'France' },
+  { iso_3166_1: 'KR', english_name: 'South Korea' },
+  { iso_3166_1: 'SG', english_name: 'Singapore' },
+  { iso_3166_1: 'IN', english_name: 'India' },
+  { iso_3166_1: 'BR', english_name: 'Brazil' },
+  { iso_3166_1: 'ES', english_name: 'Spain' },
+  { iso_3166_1: 'IT', english_name: 'Italy' },
+  { iso_3166_1: 'NL', english_name: 'Netherlands' }
+];
+
+export function normalizeWatchRegion(code) {
+  if (!code || typeof code !== 'string') return '';
+  const upper = code.trim().toUpperCase();
+  return upper === 'UK' ? 'GB' : upper;
+}
+
+export function getSavedWatchRegion(supportedCodes = null) {
+  try {
+    const raw = localStorage.getItem('cinefy_region');
+    if (raw) {
+      const normalized = normalizeWatchRegion(raw);
+      if (normalized && normalized !== raw) {
+        localStorage.setItem('cinefy_region', normalized);
+      }
+      if (normalized) return normalized;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    const lang = typeof navigator !== 'undefined' ? (navigator.language || '') : '';
+    const match = lang.match(/[-_]([A-Za-z]{2})$/);
+    if (match) {
+      const localeRegion = normalizeWatchRegion(match[1]);
+      if (!supportedCodes || supportedCodes.includes(localeRegion)) {
+        return localeRegion;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return 'ID';
+}
+
+export async function fetchWatchProviderRegions() {
+  try {
+    const cachedRaw = localStorage.getItem(REGIONS_CACHE_KEY);
+    if (cachedRaw) {
+      const parsed = JSON.parse(cachedRaw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+
+  if (!TMDB_API_KEY) return FALLBACK_WATCH_REGIONS;
+
+  try {
+    const res = await fetch(`${TMDB_BASE_URL}/watch/providers/regions?api_key=${TMDB_API_KEY}`);
+    if (!res.ok) return FALLBACK_WATCH_REGIONS;
+    const data = await res.json();
+    const list = (data.results || [])
+      .filter((r) => r?.iso_3166_1 && r?.english_name)
+      .map((r) => ({ iso_3166_1: normalizeWatchRegion(r.iso_3166_1), english_name: r.english_name }))
+      .sort((a, b) => a.english_name.localeCompare(b.english_name));
+    if (list.length > 0) {
+      try {
+        localStorage.setItem(REGIONS_CACHE_KEY, JSON.stringify(list));
+      } catch {
+        // ignore quota errors
+      }
+      return list;
+    }
+  } catch {
+    // offline or error
+  }
+  return FALLBACK_WATCH_REGIONS;
+}
+
 export async function fetchRichMovieDetails(
   tmdbId,
-  region = (typeof localStorage !== 'undefined' ? localStorage.getItem('cinefy_region') : null) || 'ID'
+  region = getSavedWatchRegion()
 ) {
   if (!tmdbId || !TMDB_API_KEY) return null;
-  const cacheKey = `${tmdbId}_${region}`;
+  const normalizedRegion = normalizeWatchRegion(region) || 'ID';
+  const cacheKey = `${tmdbId}_${normalizedRegion}`;
   if (richMovieCache.has(cacheKey)) return richMovieCache.get(cacheKey);
 
   try {
@@ -311,9 +435,9 @@ export async function fetchRichMovieDetails(
     const data = await res.json();
 
     const crew = data.credits?.crew || [];
-    const directorCrew = crew.filter(c => c.job === 'Director');
-    const director = directorCrew.map(c => c.name).join(', ');
-    const directorId = directorCrew[0]?.id || null;
+    const directorCredits = mapDirectorCredits(crew);
+    const director = directorCredits.map(c => c.name).join(', ');
+    const directorId = directorCredits[0]?.id ?? null;
 
     const genres = (data.genres || []).map(g => g.name);
     const cast = (data.credits?.cast || []).slice(0, 6).map(c => ({
@@ -334,7 +458,7 @@ export async function fetchRichMovieDetails(
     const trailerKey = trailer ? trailer.key : null;
 
     const providersByRegion = data['watch/providers']?.results || {};
-    const regionData = providersByRegion[region] || providersByRegion.US || {};
+    const regionData = providersByRegion[normalizedRegion] || providersByRegion.US || {};
     const mapProviders = (list = []) =>
       list.map(p => ({
         id: p.provider_id,
@@ -343,7 +467,7 @@ export async function fetchRichMovieDetails(
       }));
 
     const watchProviders = {
-      region: providersByRegion[region] ? region : (providersByRegion.US ? 'US' : region),
+      region: providersByRegion[normalizedRegion] ? normalizedRegion : (providersByRegion.US ? 'US' : normalizedRegion),
       link: regionData.link || null,
       flatrate: mapProviders(regionData.flatrate),
       rent: mapProviders(regionData.rent),
@@ -356,7 +480,14 @@ export async function fetchRichMovieDetails(
       overview: data.overview || '',
       genres: genres.length > 0 ? genres : ['Cinema'],
       director,
+      directors: directorCredits.map(c => c.name),
+      directorCredits,
       directorId,
+      productionCountries: mapProductionCountries(data.production_countries),
+      originCountry: data.origin_country || mapProductionCountries(data.production_countries)[0] || '',
+      originalLanguage: data.original_language || '',
+      spokenLanguages: mapSpokenLanguages(data.spoken_languages),
+      voteAverage: data.vote_average ? Number(data.vote_average.toFixed(1)) : 0,
       cast,
       trailerKey,
       watchProviders

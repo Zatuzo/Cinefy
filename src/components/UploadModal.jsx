@@ -12,15 +12,17 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
   const [statusMsg, setStatusMsg] = useState('');
   const [importedSummary, setImportedSummary] = useState(null);
 
-  const [importMode, setImportMode] = useState('replace'); // 'merge' | 'replace'
+  const [importMode, setImportMode] = useState('merge'); // 'merge' | 'replace'
   const [hasExistingLibrary, setHasExistingLibrary] = useState(false);
+  const [previewData, setPreviewData] = useState(null);
   const existingLibraryRef = useRef({ diary: [], watchedOnly: [], watchlist: [] });
 
   // Load the existing library (IndexedDB first, localStorage fallback) to enable merge mode
   useEffect(() => {
     if (!isOpen) return undefined;
     let active = true;
-    setImportMode('replace');
+    setImportMode('merge');
+    setPreviewData(null);
     setHasExistingLibrary(false);
     existingLibraryRef.current = { diary: [], watchedOnly: [], watchlist: [] };
     (async () => {
@@ -47,7 +49,6 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
       existingLibraryRef.current = existing;
       const hasAny = existing.diary.length > 0 || existing.watchedOnly.length > 0 || existing.watchlist.length > 0;
       setHasExistingLibrary(hasAny);
-      if (hasAny) setImportMode('merge');
     })();
     return () => { active = false; };
   }, [isOpen]);
@@ -59,6 +60,7 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
     setIsProcessing(true);
     setStatusMsg('Parsing Letterboxd export CSVs...');
     setImportedSummary(null);
+    setPreviewData(null);
 
     try {
       const merging = importMode === 'merge' && hasExistingLibrary;
@@ -71,43 +73,49 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
         const mergedDiary = [...existing.diary, ...diary];
         const mergedWatched = [...existing.watchedOnly, ...(watchedOnly || [])];
         const mergedWatchlist = [...existing.watchlist, ...watchlist];
-        const hasNew = mergedDiary.length > existing.diary.length ||
-          mergedWatched.length > existing.watchedOnly.length ||
-          mergedWatchlist.length > existing.watchlist.length ||
-          Boolean(profile);
-        if (hasNew) {
-          onDataLoaded(mergedDiary, mergedWatchlist, profile, mergedWatched);
-          setImportedSummary({
-            mode: 'merge',
-            added: stats?.addedCounts || null,
-            totalDiary: mergedDiary.length,
-            totalWatched: mergedWatched.length,
-            totalWatchlist: mergedWatchlist.length,
-            hasProfile: Boolean(profile)
-          });
-          setStatusMsg('Merge complete.');
-          setTimeout(() => setIsProcessing(false), 600);
-        } else {
+        const newCount = diary.length + (watchedOnly?.length || 0) + watchlist.length;
+        if (newCount === 0 && !profile) {
           setStatusMsg('Nothing new to import — all entries already exist in your library.');
           setIsProcessing(false);
+          return;
         }
+        setPreviewData({
+          mode: 'merge',
+          newCount,
+          updatedCount: 0,
+          removedCount: 0,
+          added: stats?.addedCounts || { diary: diary.length, watched: watchedOnly?.length || 0, watchlist: watchlist.length },
+          finalDiary: mergedDiary,
+          finalWatched: mergedWatched,
+          finalWatchlist: mergedWatchlist,
+          profile
+        });
+        setStatusMsg('Preview ready. Confirm to apply changes.');
+        setIsProcessing(false);
         return;
       }
 
       if (diary.length > 0 || watchlist.length > 0 || profile) {
-        onDataLoaded(diary, watchlist, profile, watchedOnly || []);
-        setImportedSummary({
+        const currentTotal = existingLibraryRef.current.diary.length +
+          existingLibraryRef.current.watchedOnly.length +
+          existingLibraryRef.current.watchlist.length;
+        const incomingTotal = diary.length + (watchedOnly?.length || 0) + watchlist.length;
+        setPreviewData({
           mode: 'replace',
+          newCount: incomingTotal,
+          updatedCount: 0,
+          removedCount: hasExistingLibrary ? currentTotal : 0,
           diaryCount: stats?.diaryCount ?? diary.length,
           historicalWatchedCount: stats?.historicalWatchedCount ?? (watchedOnly?.length || 0),
           watchlistCount: stats?.watchlistCount ?? watchlist.length,
           likedCount: stats?.likedCount ?? 0,
-          hasProfile: Boolean(profile)
+          finalDiary: diary,
+          finalWatched: watchedOnly || [],
+          finalWatchlist: watchlist,
+          profile
         });
-        setStatusMsg(`Successfully imported ${diary.length} diary/watched films and ${watchlist.length} watchlist films!`);
-        setTimeout(() => {
-          setIsProcessing(false);
-        }, 600);
+        setStatusMsg('Preview ready. Confirm to apply changes.');
+        setIsProcessing(false);
       } else {
         setStatusMsg('No valid movie rows found in the selected files.');
         setIsProcessing(false);
@@ -117,6 +125,36 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
       setStatusMsg('Error reading files. Please select a valid Letterboxd .zip or .csv export.');
       setIsProcessing(false);
     }
+  };
+
+  const handleConfirmImport = () => {
+    if (!previewData) return;
+    const addedTotal = previewData.mode === 'merge'
+      ? (previewData.added?.diary || 0) + (previewData.added?.watched || 0) + (previewData.added?.watchlist || 0)
+      : previewData.newCount;
+    onDataLoaded(previewData.finalDiary, previewData.finalWatchlist, previewData.profile, previewData.finalWatched, addedTotal);
+    if (previewData.mode === 'merge') {
+      setImportedSummary({
+        mode: 'merge',
+        added: previewData.added,
+        totalDiary: previewData.finalDiary.length,
+        totalWatched: previewData.finalWatched.length,
+        totalWatchlist: previewData.finalWatchlist.length,
+        hasProfile: Boolean(previewData.profile)
+      });
+      setStatusMsg('Merge complete.');
+    } else {
+      setImportedSummary({
+        mode: 'replace',
+        diaryCount: previewData.diaryCount,
+        historicalWatchedCount: previewData.historicalWatchedCount,
+        watchlistCount: previewData.watchlistCount,
+        likedCount: previewData.likedCount,
+        hasProfile: Boolean(previewData.profile)
+      });
+      setStatusMsg(`Successfully imported ${previewData.finalDiary.length} diary/watched films and ${previewData.finalWatchlist.length} watchlist films!`);
+    }
+    setPreviewData(null);
   };
 
   const handleDrop = (e) => {
@@ -276,6 +314,39 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
             </div>
             <div style={{ width: '100%', height: '5px', background: '#1e2838', borderRadius: '3px', overflow: 'hidden' }}>
               <div style={{ width: progress > 0 ? `${progress}%` : '100%', height: '100%', background: 'var(--accent-ruby)', transition: 'width 0.15s ease' }} />
+            </div>
+          </div>
+        )}
+
+        {/* Dry-run Preview Banner */}
+        {previewData && (
+          <div style={{
+            background: 'rgba(59, 130, 246, 0.1)',
+            border: '1px solid rgba(59, 130, 246, 0.35)',
+            borderRadius: 'var(--radius-sm)',
+            padding: '12px 14px',
+            marginBottom: '16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px'
+          }}>
+            <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#fff' }}>
+              Import preview ({previewData.mode === 'merge' ? 'Merge' : 'Replace all'})
+            </div>
+            <div style={{ fontSize: '12.5px', color: '#cbd5e1' }}>
+              <b style={{ color: '#4ade80' }}>{previewData.newCount} new</b>
+              {' · '}
+              <b style={{ color: '#93c5fd' }}>{previewData.updatedCount} updated</b>
+              {' · '}
+              <b style={{ color: previewData.removedCount > 0 ? '#f87171' : '#cbd5e1' }}>{previewData.removedCount} removed</b>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', marginTop: '2px' }}>
+              <button type="button" className="btn-primary" onClick={handleConfirmImport}>
+                Confirm Import
+              </button>
+              <button type="button" className="btn-secondary" onClick={() => { setPreviewData(null); setStatusMsg(''); }}>
+                Cancel
+              </button>
             </div>
           </div>
         )}

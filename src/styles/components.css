@@ -3,7 +3,9 @@
 /* Main Container Layout */
 .cf-main-wrapper {
   flex: 1;
+  min-width: 0;
   width: 100%;
+  overflow-x: clip;
 }
 
 .cf-container {
@@ -59,6 +61,7 @@
   padding-bottom: 12px;
   scroll-snap-type: x mandatory;
   -webkit-overflow-scrolling: touch;
+  min-width: 0;
 }
 
 .media-rail::-webkit-scrollbar {

@@ -49,6 +49,11 @@ const getRuntimeMins = (film) => {
   return Number.isFinite(n) && n > 0 ? n : FALLBACK_RUNTIME_MINS;
 };
 
+const getDefaultStartTime = () => {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+};
+
 const rankCoFeatures = (opening, candidates) => {
   if (!opening || !candidates.length) return [];
   const openVibe = classifyMovieVibe(opening);
@@ -69,36 +74,37 @@ const rankCoFeatures = (opening, candidates) => {
       const hasRealRuntimes = openRuntime > 0 && candRuntime > 0;
       const combinedRuntime = hasRealRuntimes ? openRuntime + candRuntime : 0;
 
-      if (candVibe !== openVibe) {
-        score += 4;
-        reasons.push(`${openVibe} × ${candVibe}`);
-      }
       if (openDir && candDir && openDir === candDir) {
         score += 5;
-        reasons.push('Same Director');
+        reasons.push(`Same director (${getFilmDirector(cand)})`);
+      }
+      if (candVibe !== openVibe) {
+        score += 4;
+        reasons.push(`Contrast: ${candVibe}`);
       }
       if (openDecade && candDecade && openDecade === candDecade) {
         score += 2.5;
-        reasons.push(`${candDecade}s`);
+        reasons.push(`Shared ${candDecade}s`);
       }
       const sharedGenre = candGenres.find((g) => openGenres.has(g));
       if (sharedGenre) {
         score += 2;
-        reasons.push(sharedGenre);
+        reasons.push(`Shared ${sharedGenre}`);
       }
       if (hasRealRuntimes) {
         if (combinedRuntime >= 170 && combinedRuntime <= 240) {
           score += 3;
+          reasons.push(`Balanced ${combinedRuntime}m`);
         } else if (combinedRuntime <= 270) {
           score += 1.5;
+          reasons.push(`${combinedRuntime}m total`);
         }
-        reasons.push(`${combinedRuntime}m total`);
       }
 
       return {
         film: cand,
         score,
-        rationale: reasons.slice(0, 3).join(' • ')
+        rationale: reasons.slice(0, 2).join(' • ')
       };
     })
     .sort((a, b) => b.score - a.score)
@@ -108,11 +114,48 @@ const rankCoFeatures = (opening, candidates) => {
 export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: initialActiveMix = null }) {
   const [mixes, setMixes] = useState(() => buildCinemaMixes(diary, watchlist, 6));
   const [selectedMixId, setSelectedMixId] = useState(initialActiveMix?.id || null);
+  const [selectedCoIndex, setSelectedCoIndex] = useState(0);
+  const [startTime, setStartTime] = useState(getDefaultStartTime);
 
   const unwatchedWatchlist = useMemo(
     () => (watchlist || []).filter((item) => !item?.watched),
     [watchlist]
   );
+
+  // Analytics-driven mixes appended alongside genre mixes
+  const allMixes = useMemo(() => {
+    const extras = [];
+    const under100 = unwatchedWatchlist.filter((f) => {
+      const r = Number(f?.runtime || f?.Runtime || 0);
+      return r > 0 && r < 100;
+    });
+    if (under100.length >= 2) {
+      extras.push({
+        id: 'analytics-under-100',
+        title: 'Under 100 Min',
+        description: 'Tight, brisk unwatched features you can finish in a single sitting.',
+        genre: 'Short Runtime',
+        vibeLabel: `${under100.length} quick picks`,
+        tags: ['Under 100m', 'Analytics Mix'],
+        totalUnwatched: under100.length,
+        films: under100.slice(0, 16)
+      });
+    }
+    const sixties = unwatchedWatchlist.filter((f) => getFilmDecade(f) === 1960);
+    if (sixties.length >= 2) {
+      extras.push({
+        id: 'analytics-1960s-backlog',
+        title: '1960s Backlog',
+        description: 'Unwatched classics queued from the 1960s.',
+        genre: '1960s',
+        vibeLabel: `${sixties.length} queued`,
+        tags: ['1960s', 'Analytics Mix'],
+        totalUnwatched: sixties.length,
+        films: sixties.slice(0, 16)
+      });
+    }
+    return [...mixes, ...extras];
+  }, [mixes, unwatchedWatchlist]);
 
   // True unwatched-film totals per mix playlist (mix.films is capped at 16 by the engine)
   const mixUnwatchedCounts = useMemo(() => {
@@ -120,13 +163,14 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
       (diary || []).map((f) => (f.name || f.title || f.Name || '').toLowerCase().trim())
     );
     const counts = {};
-    for (const m of mixes) {
-      counts[m.id] = m.films.filter(
+    for (const m of allMixes) {
+      const realTotal = typeof m.totalUnwatched === 'number' ? m.totalUnwatched : null;
+      counts[m.id] = realTotal ?? m.films.filter(
         (f) => !watchedTitles.has((f.name || f.title || f.Name || '').toLowerCase().trim())
       ).length;
     }
     return counts;
-  }, [mixes, diary]);
+  }, [allMixes, diary]);
   const [openingKey, setOpeningKey] = useState(() =>
     unwatchedWatchlist[0] ? getFilmKey(unwatchedWatchlist[0], 0) : ''
   );
@@ -225,16 +269,19 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
     return rankCoFeatures(openingFeature, remaining);
   }, [openingFeature, unwatchedWatchlist, runtimeMap]);
 
-  // Combined runtime + estimated end time for the double feature (assumes a 20:00 start)
+  // Combined runtime + estimated end time for Opening Feature + Selected Co-Feature only
   const doubleFeatureTotals = useMemo(() => {
     if (!openingFeature) return null;
-    const totalMins = getRuntimeMins(openingFeature) + coFeatures.reduce((sum, cf) => sum + getRuntimeMins(cf.film), 0);
-    const endMins = (20 * 60 + Math.round(totalMins)) % (24 * 60);
+    const selectedCo = coFeatures[selectedCoIndex] || coFeatures[0];
+    const totalMins = getRuntimeMins(openingFeature) + (selectedCo ? getRuntimeMins(selectedCo.film) : 0);
+    const [hStr, mStr] = String(startTime || '20:00').split(':');
+    const startMins = ((parseInt(hStr, 10) || 0) * 60) + (parseInt(mStr, 10) || 0);
+    const endMins = (startMins + Math.round(totalMins)) % (24 * 60);
     const endHour = Math.floor(endMins / 60);
     const endMin = endMins % 60;
     const endLabel = `${String(endHour).padStart(2, '0')}:${String(endMin).padStart(2, '0')}`;
     return { totalMins: Math.round(totalMins), endLabel };
-  }, [openingFeature, coFeatures]);
+  }, [openingFeature, coFeatures, selectedCoIndex, startTime]);
 
   const handleRandomizeOpening = () => {
     if (unwatchedWatchlist.length <= 1) return;
@@ -295,6 +342,14 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
         </div>
 
         <div className="double-feature-controls">
+          <input
+            type="time"
+            className="double-feature-select"
+            value={startTime}
+            onChange={(e) => setStartTime(e.target.value)}
+            aria-label="Double Feature Start Time"
+            style={{ width: '110px' }}
+          />
           <select
             className="double-feature-select"
             value={openingKey}
@@ -357,15 +412,45 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
           </div>
         </div>
 
-        {coFeatures.map(({ film, rationale }, idx) => (
+        {coFeatures.map(({ film, rationale }, idx) => {
+          const isSelectedCo = idx === selectedCoIndex;
+          return (
           <div
             key={getFilmKey(film, idx)}
-            className="double-feature-slot"
-            onClick={() => onSelectMovie && onSelectMovie(film)}
-            role={onSelectMovie ? 'button' : undefined}
-            tabIndex={onSelectMovie ? 0 : undefined}
+            className={`double-feature-slot ${isSelectedCo ? 'is-selected-co' : ''}`}
+            onClick={() => setSelectedCoIndex(idx)}
+            onDoubleClick={() => onSelectMovie && onSelectMovie(film)}
+            role="button"
+            tabIndex={0}
+            style={{
+              position: 'relative',
+              borderColor: isSelectedCo ? 'var(--accent-ruby)' : undefined,
+              boxShadow: isSelectedCo ? '0 0 0 1px var(--accent-ruby), 0 0 18px rgba(251, 54, 64, 0.22)' : undefined
+            }}
           >
-            <span className="double-feature-slot-label">Co-Feature #{idx + 1}</span>
+            {isSelectedCo && (
+              <span
+                aria-label="Selected co-feature"
+                style={{
+                  position: 'absolute',
+                  top: '10px',
+                  right: '10px',
+                  width: '20px',
+                  height: '20px',
+                  borderRadius: '999px',
+                  background: 'var(--accent-ruby)',
+                  color: '#ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <Check size={12} strokeWidth={3} />
+              </span>
+            )}
+            <span className="double-feature-slot-label">
+              {idx === 2 ? 'Contrast Pick' : `Co-Feature #${idx + 1}`}
+            </span>
             <div className="double-feature-slot-body">
               <div className="double-feature-poster">
                 <PosterImage
@@ -391,7 +476,8 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
               </div>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
     </section>
   ) : null;
@@ -411,7 +497,7 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
     );
   }
 
-  const currentMix = mixes.find(m => m.id === selectedMixId) || null;
+  const currentMix = allMixes.find(m => m.id === selectedMixId) || null;
 
   return (
     <div>
@@ -428,8 +514,12 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
       {/* 2. Cinema Mixes Grid with Fanned Poster Deck Hover Effect */}
       <div style={{ marginBottom: '40px' }}>
         <div className="mix-grid">
-          {mixes.map((mix) => {
+          {allMixes.map((mix) => {
             const isSelected = currentMix?.id === mix.id;
+            const totalUnwatched = mixUnwatchedCounts[mix.id] ?? mix.films.length;
+            const countLabel = totalUnwatched > mix.films.length
+              ? `${totalUnwatched} unwatched · ${mix.films.length} in this mix`
+              : `${mix.films.length}-film mix`;
 
             return (
               <div
@@ -473,7 +563,7 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
                   {mix.title}
                 </div>
                 <div className="mix-deck-vibe">
-                  {mixUnwatchedCounts[mix.id] ?? mix.films.length} unwatched films
+                  {countLabel}
                 </div>
               </div>
             );
