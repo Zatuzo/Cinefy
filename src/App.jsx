@@ -765,7 +765,7 @@ export default function App() {
       const resolvedDecade = item.decade || item.Decade || (resolvedYear ? `${Math.floor(Number(resolvedYear) / 10) * 10}s` : undefined);
       const currentRuntime = Number(item.runtime ?? item.Runtime);
       const resolvedRuntime = (currentRuntime && currentRuntime !== 115) ? currentRuntime : (meta.runtime || item.runtime);
-      return {
+      const next = {
         ...item,
         tmdbId: item.tmdbId || item.tmdb_id || meta.tmdbId || undefined,
         genre: item.genre || item.Genre || meta.genre || 'Cinema',
@@ -777,6 +777,10 @@ export default function App() {
         year: resolvedYear || item.year,
         decade: resolvedDecade || item.decade
       };
+      // Avoid churning state/IndexedDB when the merge produced no new fields
+      const keys = Object.keys(next);
+      const changed = keys.some((k) => next[k] !== item[k]) || keys.length !== Object.keys(item).length;
+      return changed ? next : item;
     };
 
     const applyUpdates = (updatesMap) => {

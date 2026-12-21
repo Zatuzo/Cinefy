@@ -1,5 +1,5 @@
 // src/services/tmdb.js
-import { TMDB_API_KEY, TMDB_BASE_URL, TMDB_IMAGE_BASE } from '../config';
+import { TMDB_API_KEY, TMDB_BASE_URL, TMDB_IMAGE_BASE, TMDB_BACKDROP_BASE } from '../config';
 
 const CACHE_KEY = 'cinefy_tmdb_cache_v2';
 const personFilmographyCache = new Map();
@@ -131,7 +131,7 @@ export async function searchTMDbMovies(query) {
       rating: m.vote_average ? Number(m.vote_average.toFixed(1)) : 0,
       voteCount: m.vote_count || 0,
       posterUrl: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
-      backdropUrl: m.backdrop_path ? `${TMDB_IMAGE_BASE}${m.backdrop_path}` : null
+      backdropUrl: m.backdrop_path ? `${TMDB_BACKDROP_BASE}${m.backdrop_path}` : null
     }));
 
     cache[cacheKey] = results;
@@ -197,7 +197,7 @@ export async function fetchMovieMetadataByName(name, year) {
       const genreList = (detailData.genres || []).map(g => g.name);
       const genres = genreList.join(', ') || 'Cinema';
       const poster = detailData.poster_path ? `${TMDB_IMAGE_BASE}${detailData.poster_path}` : (firstMatch.poster_path ? `${TMDB_IMAGE_BASE}${firstMatch.poster_path}` : null);
-      const backdrop = detailData.backdrop_path ? `${TMDB_IMAGE_BASE}${detailData.backdrop_path}` : (firstMatch.backdrop_path ? `${TMDB_IMAGE_BASE}${firstMatch.backdrop_path}` : null);
+      const backdrop = detailData.backdrop_path ? `${TMDB_BACKDROP_BASE}${detailData.backdrop_path}` : (firstMatch.backdrop_path ? `${TMDB_BACKDROP_BASE}${firstMatch.backdrop_path}` : null);
       const runtime = detailData.runtime || 110;
       const cast = (detailData.credits?.cast || []).slice(0, 8).map(c => ({
         id: c.id,
@@ -261,7 +261,7 @@ export async function fetchMovieDetailsById(tmdbId) {
     const directorId = directorCrew[0]?.id || null;
     const genreList = (detailData.genres || []).map(g => g.name);
     const poster = detailData.poster_path ? `${TMDB_IMAGE_BASE}${detailData.poster_path}` : null;
-    const backdrop = detailData.backdrop_path ? `${TMDB_IMAGE_BASE}${detailData.backdrop_path}` : null;
+    const backdrop = detailData.backdrop_path ? `${TMDB_BACKDROP_BASE}${detailData.backdrop_path}` : null;
     const cast = (detailData.credits?.cast || []).slice(0, 8).map(c => ({
       id: c.id,
       name: c.name,
@@ -396,7 +396,7 @@ export async function fetchDiscoverByGenreIds(genreIds, voteCountGte = 500, page
       voteCount: m.vote_count || 0,
       poster: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
       posterUrl: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
-      backdrop: m.backdrop_path ? `${TMDB_IMAGE_BASE}${m.backdrop_path}` : null,
+      backdrop: m.backdrop_path ? `${TMDB_BACKDROP_BASE}${m.backdrop_path}` : null,
       runtime: 115
     }));
 
@@ -440,7 +440,7 @@ export async function fetchMoviesByGenreName(genreName) {
       voteCount: m.vote_count || 0,
       poster: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
       posterUrl: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
-      backdrop: m.backdrop_path ? `${TMDB_IMAGE_BASE}${m.backdrop_path}` : null,
+      backdrop: m.backdrop_path ? `${TMDB_BACKDROP_BASE}${m.backdrop_path}` : null,
       runtime: 115
     }));
 
@@ -482,7 +482,7 @@ export async function fetchMoviesByYear(year) {
       voteCount: m.vote_count || 0,
       poster: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
       posterUrl: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
-      backdrop: m.backdrop_path ? `${TMDB_IMAGE_BASE}${m.backdrop_path}` : null,
+      backdrop: m.backdrop_path ? `${TMDB_BACKDROP_BASE}${m.backdrop_path}` : null,
       runtime: 115
     }));
 
@@ -660,7 +660,7 @@ export async function fetchPersonFilmography(personIdOrName, preferredRole = '')
       job: m.job || (isDirectorRole ? 'Director' : 'Actor'),
       poster: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
       posterUrl: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
-      backdrop: m.backdrop_path ? `${TMDB_IMAGE_BASE}${m.backdrop_path}` : null,
+      backdrop: m.backdrop_path ? `${TMDB_BACKDROP_BASE}${m.backdrop_path}` : null,
       runtime: 115
     }));
 
@@ -717,7 +717,7 @@ export async function fetchSimilarMovies(tmdbId, movieName = '', year = null) {
       voteCount: m.vote_count || 0,
       poster: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
       posterUrl: m.poster_path ? `${TMDB_IMAGE_BASE}${m.poster_path}` : null,
-      backdrop: m.backdrop_path ? `${TMDB_IMAGE_BASE}${m.backdrop_path}` : null,
+      backdrop: m.backdrop_path ? `${TMDB_BACKDROP_BASE}${m.backdrop_path}` : null,
       runtime: 115
     }));
 

@@ -5,10 +5,10 @@ import { fetchMovieMetadataByName, getCachedPosterUrl } from '../services/tmdb';
 
 function optimizePosterUrl(url) {
   if (!url || typeof url !== 'string') return url;
-  return url.replace(/\/(w500|original)\//, '/w342/');
+  // Normalize any TMDB poster size variant to w342 (posters never need larger)
+  return url.replace(/(image\.tmdb\.org\/t\/p\/)(?!w342\/)[^/]+\//, '$1w342/');
 }
-
-export default function PosterImage({ src, name, year, className = "poster-img", style = {} }) {
+export default function PosterImage({ src, name, year, className = "poster-img", style = {}, priority = false }) {
   const [imgSrc, setImgSrc] = useState(() => optimizePosterUrl(src) || optimizePosterUrl(getCachedPosterUrl(name, year)));
   const [hasError, setHasError] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -86,10 +86,16 @@ export default function PosterImage({ src, name, year, className = "poster-img",
         className={className}
         loading="lazy"
         decoding="async"
+        fetchPriority={priority ? 'high' : 'auto'}
         onLoad={() => setIsLoaded(true)}
         onError={() => {
-          // Fallback to fetch if the current URL failed
+          // Fallback to metadata lookup only if we don't already have a resolved URL for this film
           if (name && !hasError) {
+            const alreadyResolved = Boolean(src) || Boolean(getCachedPosterUrl(name, year));
+            if (alreadyResolved) {
+              setHasError(true);
+              return;
+            }
             fetchMovieMetadataByName(name, year).then(meta => {
               const optimized = optimizePosterUrl(meta?.poster);
               if (optimized && optimized !== imgSrc) {
