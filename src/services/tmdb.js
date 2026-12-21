@@ -1,7 +1,7 @@
 // src/services/tmdb.js
 import { TMDB_API_KEY, TMDB_BASE_URL, TMDB_IMAGE_BASE, TMDB_BACKDROP_BASE } from '../config';
 
-const CACHE_KEY = 'cinefy_tmdb_cache_v2';
+const CACHE_KEY = 'cinefy_tmdb_cache_v3';
 const personFilmographyCache = new Map();
 const richMovieCache = new Map();
 const inFlightMetadata = new Map();
@@ -157,15 +157,25 @@ export function getCachedMovieMetadata(name, year) {
   return initCacheMap().get(cacheKey) || null;
 }
 
-// Normalize TMDb production_countries / spoken_languages payloads into plain arrays
+// Normalize TMDb production_countries / spoken_languages payloads into canonical codes.
+// Countries -> uppercase ISO-3166 alpha-2; languages -> lowercase ISO-639-1.
+// Name fallbacks are kept for odd payloads; consumers normalize again at aggregation.
 function mapProductionCountries(list) {
   if (!Array.isArray(list)) return [];
-  return list.map(c => c?.name || c?.iso_3166_1).filter(Boolean);
+  return list.map(c => {
+    const code = String(c?.iso_3166_1 || '').trim().toUpperCase();
+    if (code) return code;
+    return c?.name || '';
+  }).filter(Boolean);
 }
 
 function mapSpokenLanguages(list) {
   if (!Array.isArray(list)) return [];
-  return list.map(l => l?.english_name || l?.name).filter(Boolean);
+  return list.map(l => {
+    const code = String(l?.iso_639_1 || '').trim().toLowerCase();
+    if (code) return code;
+    return (l?.english_name || l?.name || '').toLowerCase();
+  }).filter(Boolean);
 }
 
 function mapDirectorCredits(crew) {

@@ -54,6 +54,12 @@ const getDefaultStartTime = () => {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 };
 
+const CO_ANGLE_LABELS = {
+  match: 'Best Match',
+  runtime: 'Runtime Balance',
+  contrast: 'Contrast Pick'
+};
+
 const rankCoFeatures = (opening, candidates) => {
   if (!opening || !candidates.length) return [];
   const openVibe = classifyMovieVibe(opening);
@@ -62,7 +68,7 @@ const rankCoFeatures = (opening, candidates) => {
   const openGenres = new Set(getFilmGenres(opening));
   const openRuntime = Number(opening?.runtime || opening?.Runtime || 0);
 
-  return candidates
+  const scored = candidates
     .map((cand) => {
       let score = 0;
       const reasons = [];
@@ -73,6 +79,7 @@ const rankCoFeatures = (opening, candidates) => {
       const candRuntime = Number(cand?.runtime || cand?.Runtime || 0);
       const hasRealRuntimes = openRuntime > 0 && candRuntime > 0;
       const combinedRuntime = hasRealRuntimes ? openRuntime + candRuntime : 0;
+      const runtimeBalanced = hasRealRuntimes && combinedRuntime >= 170 && combinedRuntime <= 240;
 
       if (openDir && candDir && openDir === candDir) {
         score += 5;
@@ -92,7 +99,7 @@ const rankCoFeatures = (opening, candidates) => {
         reasons.push(`Shared ${sharedGenre}`);
       }
       if (hasRealRuntimes) {
-        if (combinedRuntime >= 170 && combinedRuntime <= 240) {
+        if (runtimeBalanced) {
           score += 3;
           reasons.push(`Balanced ${combinedRuntime}m`);
         } else if (combinedRuntime <= 270) {
@@ -104,11 +111,50 @@ const rankCoFeatures = (opening, candidates) => {
       return {
         film: cand,
         score,
-        rationale: reasons.slice(0, 2).join(' • ')
+        reasons,
+        vibeDiff: candVibe !== openVibe,
+        runtimeBalanced,
+        combinedRuntime: hasRealRuntimes ? combinedRuntime : null
       };
     })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3);
+    .sort((a, b) => b.score - a.score);
+
+  if (scored.length === 0) return [];
+
+  // Pick 3 slots with distinct pairing angles so each card tells a different story
+  const usedIdx = new Set([0]);
+  const picks = [{ ...scored[0], angle: 'match' }];
+  const grab = (angle, pred) => {
+    const i = scored.findIndex((c, idx) => !usedIdx.has(idx) && pred(c));
+    if (i !== -1) {
+      usedIdx.add(i);
+      picks.push({ ...scored[i], angle });
+    }
+  };
+  grab('runtime', (c) => c.runtimeBalanced);
+  grab('contrast', (c) => c.vibeDiff);
+  for (let i = 0; i < scored.length && picks.length < 3; i += 1) {
+    if (!usedIdx.has(i)) {
+      usedIdx.add(i);
+      picks.push({ ...scored[i], angle: picks.length === 1 ? 'runtime' : 'contrast' });
+    }
+  }
+
+  return picks.slice(0, 3).map((p) => {
+    let rationale;
+    if (p.angle === 'runtime' && p.combinedRuntime) {
+      const lead = p.runtimeBalanced ? `Balanced ${p.combinedRuntime}m total` : `${p.combinedRuntime}m total`;
+      const rest = p.reasons.find((r) => !r.includes('m total') && !r.startsWith('Balanced'));
+      rationale = rest ? `${lead} • ${rest}` : lead;
+    } else if (p.angle === 'contrast') {
+      const vibeReason = p.reasons.find((r) => r.startsWith('Contrast:'));
+      const other = p.reasons.find((r) => !r.startsWith('Contrast:'));
+      rationale = [vibeReason || 'Contrast pick', other].filter(Boolean).slice(0, 2).join(' • ');
+    } else {
+      rationale = p.reasons.slice(0, 2).join(' • ');
+    }
+    return { film: p.film, score: p.score, angle: p.angle, rationale };
+  });
 };
 
 export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: initialActiveMix = null }) {
@@ -164,20 +210,25 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
         films: under100.slice(0, 16)
       });
     }
-    const sixties = unwatchedWatchlist.filter((f) => getFilmDecade(f) === 1960);
-    if (sixties.length >= 2) {
-      extras.push({
-        id: 'analytics-1960s-backlog',
-        title: '1960s Backlog',
-        description: 'Unwatched classics queued from the 1960s.',
-        genre: '1960s',
-        vibeLabel: `${sixties.length} queued`,
-        tags: ['1960s', 'Analytics Mix'],
-        totalUnwatched: sixties.length,
-        films: sixties.slice(0, 16)
-      });
+    const decades = unwatchedWatchlist.map(getFilmDecade).filter((d) => d !== null);
+    if (decades.length > 0) {
+      const oldest = Math.min(...decades);
+      const backlog = unwatchedWatchlist.filter((f) => getFilmDecade(f) === oldest);
+      if (backlog.length >= 2) {
+        extras.push({
+          id: `analytics-${oldest}s-backlog`,
+          title: `${oldest}s Backlog`,
+          description: `Unwatched classics queued from the ${oldest}s.`,
+          genre: `${oldest}s`,
+          vibeLabel: `${backlog.length} queued`,
+          tags: [`${oldest}s`, 'Analytics Mix'],
+          totalUnwatched: backlog.length,
+          films: backlog.slice(0, 16)
+        });
+      }
     }
-    return [...mixes, ...extras];
+    // Surface up to 2 analytics mixes at the top of the Cinema Mixes row
+    return [...extras.slice(0, 2), ...mixes, ...extras.slice(2)];
   }, [mixes, unwatchedWatchlist]);
 
   // True unwatched-film totals per mix playlist (mix.films is capped at 16 by the engine)
@@ -489,7 +540,7 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
           </div>
         </div>
 
-        {coFeatures.map(({ film, rationale }, idx) => {
+        {coFeatures.map(({ film, rationale, angle }, idx) => {
           const isSelectedCo = idx === selectedCoIndex;
           return (
           <div
@@ -526,7 +577,7 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
               </span>
             )}
             <span className="double-feature-slot-label">
-              {idx === 2 ? 'Contrast Pick' : `Co-Feature #${idx + 1}`}
+              {CO_ANGLE_LABELS[angle] || `Co-Feature #${idx + 1}`}
             </span>
             <div className="double-feature-slot-body">
               <div className="double-feature-poster">
@@ -548,7 +599,7 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
                   )}
                 </div>
                 <span className="double-feature-pill">
-                  {rationale || (idx === 2 ? 'Contrast Pick • Different vibe for contrast' : 'Watchlist pairing')}
+                  {rationale || 'Watchlist pairing'}
                 </span>
               </div>
             </div>

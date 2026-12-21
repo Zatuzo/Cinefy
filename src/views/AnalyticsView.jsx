@@ -36,6 +36,102 @@ function formatMonthLabel(monthStr) {
   return `${MONTH_FULL_NAMES[monthIdx] || month} ${year}`;
 }
 
+// --- Countries & Languages normalization -----------------------------------
+// Legacy rows may carry TMDb country names ("United States") or ISO codes ("US"),
+// and languages as ISO codes ("en") or English names ("English"). Normalize both
+// to canonical keys before aggregating so each film counts once per entity.
+
+const COUNTRY_NAME_TO_CODE = {
+  'united states': 'US', 'united states of america': 'US', 'usa': 'US', 'us': 'US',
+  'united kingdom': 'GB', 'uk': 'GB', 'great britain': 'GB', 'england': 'GB', 'britain': 'GB',
+  'south korea': 'KR', 'korea': 'KR', 'republic of korea': 'KR',
+  'north korea': 'KP',
+  'czech republic': 'CZ', 'czechia': 'CZ',
+  'russia': 'RU', 'russian federation': 'RU',
+  'iran': 'IR', 'iran, islamic republic of': 'IR',
+  'syria': 'SY', 'syrian arab republic': 'SY',
+  'vietnam': 'VN', 'viet nam': 'VN',
+  'laos': 'LA', "lao people's democratic republic": 'LA',
+  'tanzania': 'TZ', 'united republic of tanzania': 'TZ',
+  'bolivia': 'BO', 'plurinational state of bolivia': 'BO',
+  'venezuela': 'VE', 'bolivarian republic of venezuela': 'VE',
+  'moldova': 'MD', 'republic of moldova': 'MD',
+  'brunei': 'BN', 'brunei darussalam': 'BN',
+  'taiwan': 'TW', 'republic of china': 'TW',
+  'hong kong': 'HK',
+  'macau': 'MO', 'macao': 'MO',
+  'palestine': 'PS', 'state of palestine': 'PS',
+  'ivory coast': 'CI',
+  'congo': 'CG', 'republic of the congo': 'CG', 'congo-brazzaville': 'CG',
+  'democratic republic of the congo': 'CD', 'congo-kinshasa': 'CD', 'dr congo': 'CD',
+  'france': 'FR', 'germany': 'DE', 'japan': 'JP', 'australia': 'AU',
+  'canada': 'CA', 'south africa': 'ZA', 'new zealand': 'NZ', 'india': 'IN',
+  'china': 'CN', 'brazil': 'BR', 'spain': 'ES', 'italy': 'IT', 'netherlands': 'NL',
+  'sweden': 'SE', 'norway': 'NO', 'denmark': 'DK', 'finland': 'FI', 'poland': 'PL',
+  'belgium': 'BE', 'switzerland': 'CH', 'austria': 'AT', 'greece': 'GR', 'portugal': 'PT',
+  'ireland': 'IE', 'israel': 'IL', 'turkey': 'TR', 'mexico': 'MX', 'argentina': 'AR',
+  'chile': 'CL', 'colombia': 'CO', 'peru': 'PE', 'egypt': 'EG', 'morocco': 'MA',
+  'nigeria': 'NG', 'iran (islamic republic of)': 'IR', 'indonesia': 'ID', 'philippines': 'PH',
+  'thailand': 'TH', 'singapore': 'SG', 'malaysia': 'MY', 'pakistan': 'PK',
+  'ukraine': 'UA', 'romania': 'RO', 'hungary': 'HU'
+};
+
+const LANGUAGE_NAME_TO_CODE = {
+  'english': 'en', 'japanese': 'ja', 'korean': 'ko', 'french': 'fr', 'spanish': 'es',
+  'german': 'de', 'italian': 'it', 'portuguese': 'pt', 'chinese': 'zh', 'mandarin': 'zh',
+  'hindi': 'hi', 'dutch': 'nl', 'swedish': 'sv', 'norwegian': 'no', 'danish': 'da',
+  'finnish': 'fi', 'polish': 'pl', 'russian': 'ru', 'turkish': 'tr', 'arabic': 'ar',
+  'hebrew': 'he', 'thai': 'th', 'indonesian': 'id', 'czech': 'cs', 'hungarian': 'hu',
+  'romanian': 'ro', 'greek': 'el', 'ukrainian': 'uk', 'vietnamese': 'vi', 'filipino': 'tl',
+  'tagalog': 'tl', 'persian': 'fa', 'farsi': 'fa', 'urdu': 'ur', 'bengali': 'bn',
+  'punjabi': 'pa', 'tamil': 'ta', 'telugu': 'te', 'marathi': 'mr', 'gujarati': 'gu',
+  'malay': 'ms', 'swahili': 'sw', 'afrikaans': 'af', 'icelandic': 'is', 'estonian': 'et',
+  'latvian': 'lv', 'lithuanian': 'lt', 'slovak': 'sk', 'slovenian': 'sl', 'croatian': 'hr',
+  'serbian': 'sr', 'bulgarian': 'bg', 'belarusian': 'be', 'georgian': 'ka', 'armenian': 'hy',
+  'azerbaijani': 'az', 'kazakh': 'kk', 'mongolian': 'mn', 'nepali': 'ne', 'sinhala': 'si',
+  'burmese': 'my', 'khmer': 'km', 'lao': 'lo', 'catalan': 'ca', 'basque': 'eu',
+  'galician': 'gl', 'welsh': 'cy', 'irish': 'ga', 'scottish gaelic': 'gd', 'latin': 'la'
+};
+
+function normalizeCountryKey(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^[A-Za-z]{2}$/.test(s)) return s.toUpperCase();
+  return COUNTRY_NAME_TO_CODE[s.toLowerCase()] || s;
+}
+
+function normalizeLanguageKey(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (/^[a-z]{2,3}(-[a-z0-9]+)?$/.test(s) && s.length <= 4) return s;
+  return LANGUAGE_NAME_TO_CODE[s] || s;
+}
+
+const regionDisplayNames = typeof Intl !== 'undefined' && Intl.DisplayNames
+  ? new Intl.DisplayNames(['en'], { type: 'region' })
+  : null;
+const languageDisplayNames = typeof Intl !== 'undefined' && Intl.DisplayNames
+  ? new Intl.DisplayNames(['en'], { type: 'language' })
+  : null;
+
+function countryDisplayLabel(key) {
+  if (/^[A-Z]{2}$/.test(key) && regionDisplayNames) {
+    try { return regionDisplayNames.of(key) || key; } catch { return key; }
+  }
+  return key;
+}
+
+function languageDisplayLabel(key) {
+  if (/^[a-z]{2,3}(-[a-z0-9]+)?$/.test(key) && languageDisplayNames) {
+    try {
+      const label = languageDisplayNames.of(key);
+      if (label) return label;
+    } catch { /* fall through */ }
+  }
+  return key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+
 export default function AnalyticsView({ diary = [], watchedCatalog = [], watchlist = [], onSelectMovie, onNavigateWatchlist }) {
   // 1. Time Range Filter: 'ALL' | '12M' | 'YTD' | '90D'
   const [timeRange, setTimeRange] = useState('ALL');
@@ -228,9 +324,10 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
       ? f.directors
       : (f.director || f.Director || '').split(',').map(s => s.trim()).filter(Boolean);
     dirs.forEach(d => {
-      if (d && d !== 'Auteur' && d !== 'Unknown Director' && d !== 'Unknown') {
-        if (!directorMap[d]) directorMap[d] = [];
-        directorMap[d].push(f);
+      const name = String(d || '').trim().replace(/\s+/g, ' ');
+      if (name && name !== 'Auteur' && name !== 'Unknown Director' && name !== 'Unknown') {
+        if (!directorMap[name]) directorMap[name] = [];
+        directorMap[name].push(f);
       }
     });
   });
@@ -420,19 +517,20 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
         const user = Number(f.rating || f.Rating);
         const tmdb = Number(f.voteAverage || f.vote_average);
         if (!user || !tmdb) return null;
-        const tmdb5 = tmdb / 2;
+        const tmdb5 = Math.round((tmdb / 2) * 10) / 10;
         return {
           name: f.name || f.Name || f.title || 'Untitled',
           year: f.year || f.Year,
           user,
-          tmdb: Number(tmdb5.toFixed(1)),
-          delta: Number((user - tmdb5).toFixed(2))
+          tmdb: tmdb5,
+          delta: Math.round((user - tmdb5) * 10) / 10
         };
       })
       .filter(Boolean);
 
+    const enriched = tasteScope.filter(f => Number(f.voteAverage || f.vote_average) > 0).length;
     if (rows.length === 0) {
-      return { count: 0, avgDelta: null, topLikes: [], topDislikes: [] };
+      return { count: 0, avgDelta: null, topLikes: [], topDislikes: [], enriched, total: tasteScope.length };
     }
     const avgDelta = rows.reduce((a, r) => a + r.delta, 0) / rows.length;
     const byDelta = [...rows].sort((a, b) => b.delta - a.delta);
@@ -440,43 +538,55 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
       count: rows.length,
       avgDelta: Number(avgDelta.toFixed(2)),
       topLikes: byDelta.slice(0, 3),
-      topDislikes: byDelta.slice(-3).reverse()
+      topDislikes: byDelta.slice(-3).reverse(),
+      enriched,
+      total: tasteScope.length
     };
   }, [tasteScope]);
 
   // 12. Countries & languages of origin (taste scope)
-  const LANGUAGE_LABELS = {
-    en: 'English', ja: 'Japanese', ko: 'Korean', fr: 'French', es: 'Spanish',
-    de: 'German', it: 'Italian', pt: 'Portuguese', zh: 'Chinese', hi: 'Hindi',
-    nl: 'Dutch', sv: 'Swedish', no: 'Norwegian', da: 'Danish', fi: 'Finnish',
-    pl: 'Polish', ru: 'Russian', tr: 'Turkish', ar: 'Arabic', he: 'Hebrew',
-    th: 'Thai', id: 'Indonesian', cs: 'Czech', hu: 'Hungarian', ro: 'Romanian',
-    el: 'Greek', uk: 'Ukrainian', vi: 'Vietnamese', tl: 'Filipino'
-  };
-  const langLabel = (code) => {
-    if (!code) return '';
-    const lower = String(code).toLowerCase();
-    return LANGUAGE_LABELS[lower] || (code.length <= 3 ? code.toUpperCase() : code);
-  };
   const originStats = useMemo(() => {
     const countries = {};
     const languages = {};
+    let enrichedCountries = 0;
+    let enrichedLanguages = 0;
     const bump = (map, key) => { if (key) map[key] = (map[key] || 0) + 1; };
     tasteScope.forEach(f => {
+      // Normalize first, then dedupe per film so each film counts once per entity
+      const filmCountries = new Set();
       const pcs = Array.isArray(f.productionCountries) ? f.productionCountries : [];
       const origins = Array.isArray(f.originCountries) ? f.originCountries : [];
       const single = f.originCountry ? [f.originCountry] : [];
-      [...new Set([...origins, ...single, ...pcs].filter(Boolean))].forEach(c => bump(countries, c));
-      (f.spokenLanguages || []).forEach(l => bump(languages, l));
-      if (f.originalLanguage) bump(languages, f.originalLanguage);
+      [...origins, ...single, ...pcs].forEach(c => {
+        const n = normalizeCountryKey(c);
+        if (n) filmCountries.add(n);
+      });
+      if (filmCountries.size > 0) {
+        enrichedCountries += 1;
+        filmCountries.forEach(c => bump(countries, c));
+      }
+      const filmLanguages = new Set();
+      (f.spokenLanguages || []).forEach(l => {
+        const n = normalizeLanguageKey(l);
+        if (n) filmLanguages.add(n);
+      });
+      const origLang = normalizeLanguageKey(f.originalLanguage);
+      if (origLang) filmLanguages.add(origLang);
+      if (filmLanguages.size > 0) {
+        enrichedLanguages += 1;
+        filmLanguages.forEach(l => bump(languages, l));
+      }
     });
-    const top = (map, n) => Object.entries(map)
+    const top = (map, n, labeler) => Object.entries(map)
       .sort((a, b) => b[1] - a[1])
       .slice(0, n)
-      .map(([name, count]) => ({ name, count }));
+      .map(([key, count]) => ({ name: labeler(key), count }));
     return {
-      countries: top(countries, 8),
-      languages: top(languages, 8).map(l => ({ ...l, name: langLabel(l.name) }))
+      countries: top(countries, 8, countryDisplayLabel),
+      languages: top(languages, 8, languageDisplayLabel),
+      enrichedCountries,
+      enrichedLanguages,
+      total: tasteScope.length
     };
   }, [tasteScope]);
 
@@ -698,6 +808,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
           >
             <div className="kpi-label">Total Screenings</div>
             <div className="kpi-value" style={{ color: 'var(--accent-ruby)' }}>{totalCount}</div>
+            <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: '600', marginTop: '4px' }}>diary only</div>
           </div>
 
           {/* Watch Time KPI */}
@@ -710,6 +821,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
           >
             <div className="kpi-label">Watch Time</div>
             <div className="kpi-value">{totalHours} hrs</div>
+            <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: '600', marginTop: '4px' }}>diary only</div>
           </div>
 
           {/* Mean Rating KPI */}
@@ -722,6 +834,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
           >
             <div className="kpi-label">Mean Rating</div>
             <div className="kpi-value" style={{ color: 'var(--accent-gold)' }}>★ {meanRating}</div>
+            <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: '600', marginTop: '4px' }}>{ratingsList.length} rated</div>
           </div>
 
           {/* 5-Star Masterpieces KPI */}
@@ -734,6 +847,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
           >
             <div className="kpi-label">5★ Masterpieces</div>
             <div className="kpi-value" style={{ color: 'var(--accent-gold)' }}>{perfect5Count} films</div>
+            <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: '600', marginTop: '4px' }}>from {uniqueWatchedFilms.length} watched</div>
           </div>
         </div>
       </div>
@@ -1141,7 +1255,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
             <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap', marginBottom: '14px', fontSize: '12px', color: 'var(--text-secondary)' }}>
               {rhythmExtras.busiestWeekday && (
                 <span>
-                  Busiest: <b style={{ color: 'var(--text-primary)' }}>{rhythmExtras.busiestWeekday.name}s</b> ({rhythmExtras.busiestWeekday.count} {rhythmExtras.busiestWeekday.count === 1 ? 'screening' : 'screenings'})
+                  Busiest (all time): <b style={{ color: 'var(--text-primary)' }}>{rhythmExtras.busiestWeekday.name}s</b> ({rhythmExtras.busiestWeekday.count} {rhythmExtras.busiestWeekday.count === 1 ? 'screening' : 'screenings'})
                 </span>
               )}
               <span>
@@ -1241,7 +1355,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
           {topDirectors.map((d, idx) => (
             <div
               key={d.name}
-              onClick={() => openDrillDown(`Directed by ${d.name}`, `${d.count} films logged`, d.films)}
+              onClick={() => openDrillDown(`Directed by ${d.name}`, `${d.count} films watched`, d.films)}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1302,7 +1416,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
                     #{idx + 1} {d.name}
                   </div>
                   <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                    {d.count} {d.count === 1 ? 'film' : 'films'} logged
+                    {d.count} {d.count === 1 ? 'film' : 'films'} watched
                   </div>
                 </div>
               </div>
@@ -1479,9 +1593,10 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
                 padding: '3px 8px',
                 borderRadius: 'var(--radius-full)'
               }}>
-                Fastest: {(burnDownData.genres.fastest?.pctCleared ?? -1) >= (burnDownData.decades.fastest?.pctCleared ?? -1)
-                  ? `${burnDownData.genres.fastest.name} (${burnDownData.genres.fastest.pctCleared}%)`
-                  : `${burnDownData.decades.fastest.name} (${burnDownData.decades.fastest.pctCleared}%)`}
+                {[
+                  burnDownData.genres.fastest && `${burnDownData.genres.fastest.name} (${burnDownData.genres.fastest.pctCleared}%)`,
+                  burnDownData.decades.fastest && `${burnDownData.decades.fastest.name} (${burnDownData.decades.fastest.pctCleared}%)`
+                ].filter(Boolean).join(' • ')}
               </span>
             )}
           </div>
@@ -1563,6 +1678,7 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
             </div>
             <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
               {youVsTmdb.count} {youVsTmdb.count === 1 ? 'film' : 'films'} rated
+              {youVsTmdb.enriched < youVsTmdb.total ? ` · ${youVsTmdb.enriched}/${youVsTmdb.total} enriched` : ''}
             </span>
           </div>
 
@@ -1641,9 +1757,13 @@ export default function AnalyticsView({ diary = [], watchedCatalog = [], watchli
                 Countries & Languages
               </h3>
             </div>
-            {(originStats.countries.length === 0 && originStats.languages.length === 0) && (
+            {(originStats.countries.length === 0 && originStats.languages.length === 0) ? (
               <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontStyle: 'italic' }}>
                 Metadata pending — keep watching to hydrate titles
+              </span>
+            ) : (
+              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                {originStats.enrichedCountries}/{originStats.total} countries · {originStats.enrichedLanguages}/{originStats.total} languages enriched
               </span>
             )}
           </div>
