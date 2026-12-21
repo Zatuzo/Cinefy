@@ -115,6 +115,10 @@ function RailExpandCard({
 
   const title = movie.title || movie.name || movie.Name || 'Untitled';
   const year = movie.year || movie.Year || (movie.release_date ? parseInt(movie.release_date.split('-')[0], 10) : null);
+  const rawUserRating = movie.rating ?? movie.Rating ?? null;
+  const userRating = rawUserRating !== null && rawUserRating !== '' && Number.isFinite(Number(rawUserRating)) && Number(rawUserRating) > 0
+    ? Number(rawUserRating)
+    : null;
   const posterUrl = movie.poster || movie.posterUrl || (movie.poster_path ? `https://image.tmdb.org/t/p/w500${movie.poster_path}` : null);
   const rawBackdrop = movie.backdrop_path || movie.backdrop || movie.backdropUrl || meta?.backdrop || null;
   const backdropUrl = toW780Backdrop(rawBackdrop) || posterUrl;
