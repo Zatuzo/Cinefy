@@ -21,7 +21,7 @@ const RUNTIME_FILTERS = [
   { id: 'epic', label: '135m+' }
 ];
 
-export default function RotationBoard({ userId, watchlist = [], diary = [], onSelectMovie }) {
+export default function RotationBoard({ userId, watchlist = [], diary = [], onSelectMovie, collapsed = false, headerAction = null }) {
   const [cycle, setCycle] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -100,14 +100,17 @@ export default function RotationBoard({ userId, watchlist = [], diary = [], onSe
             <span>Vibe-Balanced Rotation</span>
           </div>
           <h2 className="rotation-board-title">3-Movie Screening Cycle</h2>
-          <p className="rotation-board-subtitle">
-            {isCompleted
-              ? 'Cycle complete — all three moods screened. Ready for your next trio.'
-              : 'One kinetic, one uncanny, and one warm selection balanced from your queue.'}
-          </p>
+          {!collapsed && (
+            <p className="rotation-board-subtitle">
+              {isCompleted
+                ? 'Cycle complete — all three moods screened. Ready for your next trio.'
+                : 'One kinetic, one uncanny, and one warm selection balanced from your queue.'}
+            </p>
+          )}
         </div>
 
         <div className="rotation-board-controls">
+          {headerAction}
           <div className="rotation-runtime-toggle" role="group" aria-label="Runtime filter">
             {RUNTIME_FILTERS.map((opt) => (
               <button
@@ -135,7 +138,7 @@ export default function RotationBoard({ userId, watchlist = [], diary = [], onSe
         </div>
       </div>
 
-      {isLoading ? (
+      {collapsed ? null : isLoading ? (
         <div className="rotation-board-empty">Loading rotation cycle...</div>
       ) : !cycle ? (
         <div className="rotation-board-empty">
@@ -221,7 +224,7 @@ export default function RotationBoard({ userId, watchlist = [], diary = [], onSe
 
                   <button
                     type="button"
-                    className={`rotation-action-btn ${isSlotDone ? 'rotation-watched-btn active' : 'btn-primary'}`}
+                    className={`rotation-action-btn rotation-watched-btn ${isSlotDone ? 'active' : ''}`}
                     onClick={() => handleToggleComplete(slotNum)}
                     disabled={isToggling || !movie}
                   >

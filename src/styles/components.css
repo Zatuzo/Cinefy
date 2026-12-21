@@ -822,11 +822,33 @@
   cursor: pointer;
 }
 
+.rotation-watched-btn {
+  background: transparent;
+  border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.14));
+  color: var(--text-secondary, #94a3b8);
+  font-weight: 600;
+}
+
+.rotation-watched-btn:hover:not(:disabled) {
+  color: #ffffff;
+  border-color: rgba(225, 29, 72, 0.45);
+}
+
 .rotation-watched-btn.active {
   background: rgba(16, 185, 129, 0.16);
   border: 1px solid rgba(16, 185, 129, 0.45);
   color: #34d399;
   font-weight: 700;
+}
+
+.rotation-collapse-btn {
+  flex-shrink: 0;
+  height: 32px;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .spin-icon {

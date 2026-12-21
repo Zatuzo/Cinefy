@@ -11,7 +11,7 @@ import {
   BarChart2,
   Calendar,
   Film,
-  Settings,
+  Upload,
   Bookmark,
   X,
   LogIn,
@@ -50,7 +50,7 @@ export default function CinefyNavbar({
   const [authEmail, setAuthEmail] = useState('');
   const [authStatus, setAuthStatus] = useState('');
   const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
-  const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmClearArmed, setConfirmClearArmed] = useState(false);
   const [watchRegion, setWatchRegion] = useState(() => {
     try {
       return localStorage.getItem('cinefy_region') || 'ID';
@@ -60,14 +60,14 @@ export default function CinefyNavbar({
   });
 
   useEffect(() => {
-    if (!isProfileOpen) setConfirmClear(false);
+    if (!isProfileOpen) setConfirmClearArmed(false);
   }, [isProfileOpen]);
 
   useEffect(() => {
-    if (!confirmClear) return;
-    const timer = setTimeout(() => setConfirmClear(false), 3000);
+    if (!confirmClearArmed) return;
+    const timer = setTimeout(() => setConfirmClearArmed(false), 8000);
     return () => clearTimeout(timer);
-  }, [confirmClear]);
+  }, [confirmClearArmed]);
 
   const searchInputRef = useRef(null);
   const searchModalRef = useRef(null);
@@ -252,7 +252,7 @@ export default function CinefyNavbar({
                         <span>{isSyncing ? 'Syncing library...' : 'Cloud Sync Active'}</span>
                       </>
                     ) : (
-                      <span>{libraryMode === 'demo' ? 'Demo Profile' : 'Guest Curator'}</span>
+                      <span>{libraryMode === 'demo' ? 'Demo Profile' : 'Not signed in (Local storage)'}</span>
                     )}
                   </div>
                 </div>
@@ -404,7 +404,10 @@ export default function CinefyNavbar({
                   </>
                 )}
                 <div style={{ padding: '4px 8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Watch Region</span>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    Watch Region
+                    <span style={{ fontSize: '9px', fontWeight: 500, opacity: 0.65 }}>for streaming availability</span>
+                  </span>
                   <div style={{ display: 'flex', gap: '3px' }}>
                     {['ID', 'US', 'UK', 'JP'].map((code) => {
                       const active = watchRegion === code;
@@ -442,7 +445,7 @@ export default function CinefyNavbar({
                   DATA
                 </div>
                 <button className="cf-menu-btn" onClick={() => { onOpenUpload(); setIsProfileOpen(false); }}>
-                  <Settings size={14} style={{ color: 'var(--accent-ruby)' }} />
+                  <Upload size={14} style={{ color: 'var(--accent-ruby)' }} />
                   <span>Import Letterboxd Data</span>
                 </button>
                 {onExportBackup && (
@@ -458,23 +461,47 @@ export default function CinefyNavbar({
                   </button>
                 )}
                 {onClearLocalData && (
-                  <button
-                    className="cf-menu-btn"
-                    onClick={() => {
-                      if (!confirmClear) {
-                        setConfirmClear(true);
-                        return;
-                      }
-                      setConfirmClear(false);
-                      onClearLocalData();
-                      setIsProfileOpen(false);
-                    }}
-                  >
-                    <X size={14} style={{ color: '#f87171' }} />
-                    <span style={confirmClear ? { color: '#f87171', fontWeight: 700 } : undefined}>
-                      {confirmClear ? 'Confirm Clear Data?' : 'Clear Local Data'}
-                    </span>
-                  </button>
+                  <>
+                    <div className="cf-menu-divider" />
+                    <button
+                      className="cf-menu-btn"
+                      onClick={() => {
+                        setConfirmClear(false);
+                        setConfirmClearArmed(true);
+                      }}
+                    >
+                      <X size={14} style={{ color: '#f87171' }} />
+                      <span>Clear Local Data</span>
+                    </button>
+                    {confirmClearArmed && (
+                      <div style={{ padding: '4px 8px 8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {onExportBackup && (
+                          <button
+                            type="button"
+                            className="cf-menu-btn"
+                            onClick={() => { onExportBackup(); setIsProfileOpen(false); }}
+                            style={{ justifyContent: 'center' }}
+                          >
+                            <Download size={14} style={{ color: '#4ade80' }} />
+                            <span>Export Backup First</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="cf-menu-btn"
+                          onClick={() => {
+                            setConfirmClearArmed(false);
+                            onClearLocalData();
+                            setIsProfileOpen(false);
+                          }}
+                          style={{ justifyContent: 'center', background: 'rgba(248, 113, 113, 0.08)' }}
+                        >
+                          <X size={14} style={{ color: '#f87171' }} />
+                          <span style={{ color: '#f87171', fontWeight: 700 }}>Confirm Delete</span>
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}

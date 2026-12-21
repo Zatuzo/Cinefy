@@ -1,5 +1,5 @@
 // src/views/WatchlistView.jsx
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { 
   Bookmark, 
   Search, 
@@ -14,7 +14,8 @@ import {
   Film,
   Dice5,
   X,
-  Clock
+  Clock,
+  ChevronDown
 } from 'lucide-react';
 import MovieCard from '../components/MovieCard';
 import PosterImage from '../components/PosterImage';
@@ -60,6 +61,29 @@ export default function WatchlistView({
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(60);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState(null);
+
+  // 3-Movie Screening Cycle collapse state (persisted; defaults collapsed for large queues)
+  const [isCycleOpen, setIsCycleOpen] = useState(() => {
+    try {
+      const stored = localStorage.getItem('cinefy_watchlist_cycle_open');
+      if (stored !== null) return stored === 'true';
+    } catch {}
+    return !(watchlist.length > 12);
+  });
+  const cycleToggledRef = useRef(false);
+
+  useEffect(() => {
+    if (cycleToggledRef.current) {
+      try {
+        localStorage.setItem('cinefy_watchlist_cycle_open', String(isCycleOpen));
+      } catch {}
+    }
+  }, [isCycleOpen]);
+
+  const handleToggleCycle = () => {
+    cycleToggledRef.current = true;
+    setIsCycleOpen(prev => !prev);
+  };
 
   // Tonight's Pick Roulette state
   const [isRouletteOpen, setIsRouletteOpen] = useState(false);
@@ -330,6 +354,19 @@ export default function WatchlistView({
         userId={userId}
         watchlist={watchlist}
         onSelectMovie={onSelectMovie}
+        collapsed={!isCycleOpen}
+        headerAction={
+          <button
+            type="button"
+            className="btn-secondary rotation-collapse-btn"
+            onClick={handleToggleCycle}
+            aria-expanded={isCycleOpen}
+            title={isCycleOpen ? 'Collapse Screening Cycle' : 'Expand Screening Cycle'}
+          >
+            <span>Screening Cycle (3)</span>
+            <ChevronDown size={14} style={{ transform: isCycleOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease' }} />
+          </button>
+        }
       />
 
       {/* 1. Header Bar */}
