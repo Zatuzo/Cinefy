@@ -495,6 +495,18 @@ export async function fetchMoviesByYear(year) {
   }
 }
 
+
+// Credits that are not actual acting/crew work and should not appear in filmographies
+const NON_ACTING_CREDIT_RE = /^(thanks|thank you|self|himself|herself|archive footage)\b/i;
+
+function isNonActingCredit(credit) {
+  const character = typeof credit?.character === 'string' ? credit.character.trim() : '';
+  const job = typeof credit?.job === 'string' ? credit.job.trim() : '';
+  if (NON_ACTING_CREDIT_RE.test(character)) return true;
+  // Crew rows whose job is a thank-you/self credit rather than a production role
+  if (job && NON_ACTING_CREDIT_RE.test(job)) return true;
+  return false;
+}
 export async function fetchPersonFilmography(personIdOrName, preferredRole = '') {
   const isNumericId =
     typeof personIdOrName === 'number' ||
@@ -516,7 +528,7 @@ export async function fetchPersonFilmography(personIdOrName, preferredRole = '')
       const byId = new Map();
       for (const m of (data.cast || [])) {
         if (!m?.id) continue;
-        if (typeof m.character === 'string' && m.character.includes('Self')) continue;
+        if (isNonActingCredit(m)) continue;
         if (!byId.has(m.id)) {
           byId.set(m.id, {
             id: m.id,
@@ -611,6 +623,9 @@ export async function fetchPersonFilmography(personIdOrName, preferredRole = '')
     } else {
       rawMovies = credits.cast && credits.cast.length > 0 ? credits.cast : (credits.crew || []);
     }
+
+    // Drop non-acting credits (Thanks, Self, Archive Footage, etc.)
+    rawMovies = rawMovies.filter(m => !isNonActingCredit(m));
 
     // Deduplicate by Movie ID
     const seenMovieIds = new Set();

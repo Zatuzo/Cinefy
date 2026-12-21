@@ -561,6 +561,557 @@ async function generateRewindStoryCard({
   return { blob, dataUrl };
 }
 
+// ---------- 2026 Wrapped Story Mode ----------
+
+const WRAPPED_SLIDES = [
+  { id: 'intro', label: 'Intro' },
+  { id: 'totals', label: 'Totals' },
+  { id: 'taste', label: 'Taste' },
+  { id: 'swing', label: 'Swing' },
+  { id: 'month', label: 'Busiest Month' },
+  { id: 'director', label: 'Director' },
+  { id: 'persona', label: 'Persona' }
+];
+
+function loadImgSafe(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function filmPosterSrc(film) {
+  return film?.poster || film?.Poster || film?.posterUrl || film?.poster_path || null;
+}
+
+function drawWrappedSlideChrome(ctx, W, H, slideIdx, totalSlides) {
+  const padX = 72;
+  // Header
+  ctx.fillStyle = '#fb3640';
+  ctx.font = '800 24px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText('CINEFY · 2026 WRAPPED', padX, 84);
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.font = '700 22px Inter, system-ui, -apple-system, sans-serif';
+  const badge = `${String(slideIdx + 1).padStart(2, '0')} / ${String(totalSlides).padStart(2, '0')}`;
+  const bw = ctx.measureText(badge).width;
+  ctx.fillText(badge, W - padX - bw, 84);
+
+  // Progress segments
+  const segGap = 10;
+  const segW = (W - padX * 2 - segGap * (totalSlides - 1)) / totalSlides;
+  for (let i = 0; i < totalSlides; i++) {
+    const sx = padX + i * (segW + segGap);
+    roundRectPath(ctx, sx, 116, segW, 8, 4);
+    ctx.fillStyle = i <= slideIdx ? '#fb3640' : 'rgba(255,255,255,0.12)';
+    ctx.fill();
+  }
+
+  // Footer
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.font = '600 20px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText('Cinefy Rewind — your 2026 in film', padX, H - 56);
+  const foot = `${slideIdx + 1} / ${totalSlides}`;
+  const fw = ctx.measureText(foot).width;
+  ctx.fillText(foot, W - padX - fw, H - 56);
+  return padX;
+}
+
+async function exportWrappedSlidePng(stats, slideIdx) {
+  const W = 1080;
+  const H = 1920;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+  bgGrad.addColorStop(0, '#0a0d14');
+  bgGrad.addColorStop(0.55, '#10141f');
+  bgGrad.addColorStop(1, '#080a0f');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  const rubyGlow = ctx.createRadialGradient(180, 220, 20, 180, 220, 520);
+  rubyGlow.addColorStop(0, 'rgba(251, 54, 64, 0.20)');
+  rubyGlow.addColorStop(1, 'rgba(251, 54, 64, 0)');
+  ctx.fillStyle = rubyGlow;
+  ctx.fillRect(0, 0, W, H);
+
+  const goldGlow = ctx.createRadialGradient(900, 1450, 20, 900, 1450, 520);
+  goldGlow.addColorStop(0, 'rgba(245, 196, 81, 0.14)');
+  goldGlow.addColorStop(1, 'rgba(245, 196, 81, 0)');
+  ctx.fillStyle = goldGlow;
+  ctx.fillRect(0, 0, W, H);
+
+  const padX = drawWrappedSlideChrome(ctx, W, H, slideIdx, WRAPPED_SLIDES.length);
+  const contentW = W - padX * 2;
+  let y = 210;
+
+  const slideTitle = (t) => {
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.font = '800 22px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(t.toUpperCase(), padX, y);
+    y += 70;
+  };
+  const bigValue = (v, sub) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 120px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(v, padX, y);
+    y += 130;
+    if (sub) {
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.font = '600 26px Inter, system-ui, -apple-system, sans-serif';
+      ctx.fillText(sub, padX, y);
+      y += 50;
+    }
+    y += 30;
+  };
+
+  if (slideIdx === 0) {
+    // Intro + top 4 posters 2x2
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 72px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText('Your 2026', padX, y);
+    y += 90;
+    ctx.fillStyle = '#fb3640';
+    ctx.font = '900 72px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText('in Film', padX, y);
+    y += 60;
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.font = '600 28px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(`${stats.count} screenings · ${stats.hours.toFixed(0)} hours logged`, padX, y);
+    y += 70;
+
+    const posters = stats.topPosters.slice(0, 4);
+    const gap = 24;
+    const tileW = (contentW - gap) / 2;
+    const tileH = 430;
+    for (let i = 0; i < 4; i++) {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const tx = padX + col * (tileW + gap);
+      const ty = y + row * (tileH + gap);
+      const film = posters[i];
+      roundRectPath(ctx, tx, ty, tileW, tileH, 18);
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      ctx.fill();
+      ctx.save();
+      ctx.clip();
+      if (film) {
+        const src = filmPosterSrc(film);
+        const img = await loadImgSafe(src);
+        if (img) {
+          const ir = img.width / img.height;
+          const tr = tileW / tileH;
+          let dw = tileW, dh = tileH, dx = tx, dy = ty;
+          if (ir > tr) { dw = tileH * ir; dx = tx - (dw - tileW) / 2; }
+          else { dh = tileW / ir; dy = ty - (dh - tileH) / 2; }
+          ctx.drawImage(img, dx, dy, dw, dh);
+        } else {
+          ctx.fillStyle = 'rgba(255,255,255,0.05)';
+          ctx.fillRect(tx, ty, tileW, tileH);
+        }
+      }
+      ctx.restore();
+      // Title overlay
+      const shade = ctx.createLinearGradient(0, ty + tileH - 120, 0, ty + tileH);
+      shade.addColorStop(0, 'rgba(8,10,15,0)');
+      shade.addColorStop(1, 'rgba(8,10,15,0.92)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(tx, ty + tileH - 120, tileW, 120);
+      if (film) {
+        const title = film.name || film.title || film.Name || '';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 24px Inter, system-ui, -apple-system, sans-serif';
+        ctx.fillText(truncateText(ctx, title, tileW - 28), tx + 14, ty + tileH - 22);
+      }
+    }
+  } else if (slideIdx === 1) {
+    slideTitle('Total Screen Time');
+    bigValue(`${stats.count}`, 'films watched in 2026');
+    bigValue(`${stats.hours.toFixed(1)}h`, `≈ ${(stats.hours / 24).toFixed(1)} days of cinema`);
+  } else if (slideIdx === 2) {
+    slideTitle('Your Taste');
+    bigValue(stats.topGenre, 'top genre of the year');
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.font = '600 28px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(`Favorite era: ${stats.topDecade}`, padX, y);
+  } else if (slideIdx === 3) {
+    slideTitle('Biggest Rating Swing');
+    if (stats.swing) {
+      bigValue(stats.swing.label, stats.swing.kind === 'rewatch' ? 'rewatch delta' : 'high vs low');
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.font = '700 30px Inter, system-ui, -apple-system, sans-serif';
+      ctx.fillText(truncateText(ctx, stats.swing.highTitle || stats.swing.title || '', contentW), padX, y);
+      y += 50;
+      if (stats.swing.lowTitle) {
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.font = '600 26px Inter, system-ui, -apple-system, sans-serif';
+        ctx.fillText(truncateText(ctx, stats.swing.lowTitle, contentW), padX, y);
+      }
+    } else {
+      bigValue('—', 'not enough ratings to compare');
+    }
+  } else if (slideIdx === 4) {
+    slideTitle('Busiest Month');
+    bigValue(stats.busiestMonthLabel, `${stats.busiestMonthCount} screenings`);
+    // 12-month sparkline
+    const maxC = Math.max(...stats.monthCounts, 1);
+    const monthsShort = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const barAreaW = contentW;
+    const barAreaH = 320;
+    const barGap = 14;
+    const barW = (barAreaW - barGap * 11) / 12;
+    stats.monthCounts.forEach((c, i) => {
+      const bh = Math.max(8, (c / maxC) * barAreaH);
+      const bx = padX + i * (barW + barGap);
+      const by = y + barAreaH - bh;
+      ctx.fillStyle = i === stats.monthCounts.indexOf(Math.max(...stats.monthCounts)) ? '#fb3640' : 'rgba(255,255,255,0.25)';
+      roundRectPath(ctx, bx, by, barW, bh, 8);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.font = '600 18px Inter, system-ui, -apple-system, sans-serif';
+      ctx.fillText(monthsShort[i], bx + 4, y + barAreaH + 30);
+    });
+  } else if (slideIdx === 5) {
+    slideTitle('Director & Era');
+    bigValue(stats.topDirector, `${stats.topDirectorCount} screenings directed`);
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.font = '600 28px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(`Cinema span: ${stats.eraLabel}`, padX, y);
+  } else {
+    // Slide 7: persona + stats recap
+    slideTitle('Taste Persona');
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 56px Inter, system-ui, -apple-system, sans-serif';
+    const personaTitle = stats.persona?.title || 'Cinephile';
+    ctx.fillText(truncateText(ctx, personaTitle, contentW), padX, y);
+    y += 90;
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.font = '600 26px Inter, system-ui, -apple-system, sans-serif';
+    const personaSub = stats.persona?.subtitle || '';
+    const words = personaSub.split(' ');
+    let line = '';
+    words.forEach((w) => {
+      const test = line ? `${line} ${w}` : w;
+      if (ctx.measureText(test).width > contentW && line) {
+        ctx.fillText(line, padX, y);
+        y += 44;
+        line = w;
+      } else {
+        line = test;
+      }
+    });
+    if (line) { ctx.fillText(line, padX, y); y += 44; }
+    y += 40;
+
+    const recap = [
+      `${stats.count} films`,
+      `${stats.hours.toFixed(0)} hours`,
+      stats.avgRating ? `★ ${stats.avgRating.toFixed(2)} avg` : null,
+      `${stats.topGenre} · ${stats.topDecade}`
+    ].filter(Boolean);
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.font = '700 30px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(recap.join('   ·   '), padX, y);
+    y += 60;
+    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+    ctx.font = '600 22px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText('Export this slide as PNG from the story player.', padX, y);
+  }
+
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  return blob;
+}
+
+function WrappedStoryOverlay({ stats, onClose, onExportSlide, isExporting }) {
+  const [slideIdx, setSlideIdx] = useState(0);
+  const total = WRAPPED_SLIDES.length;
+
+  const go = (dir) => {
+    setSlideIdx((i) => Math.min(total - 1, Math.max(0, i + dir)));
+  };
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') { onClose(); return; }
+      if (e.key === 'ArrowRight') go(1);
+      if (e.key === 'ArrowLeft') go(-1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const slide = WRAPPED_SLIDES[slideIdx];
+
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: 'fixed', inset: 0, zIndex: 1100,
+        background: 'rgba(6, 7, 10, 0.82)',
+        backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px'
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: '100%', maxWidth: '520px', maxHeight: '92vh',
+          background: 'rgba(14, 17, 24, 0.97)',
+          border: '1px solid rgba(255,255,255,0.12)',
+          borderRadius: '20px',
+          display: 'flex', flexDirection: 'column',
+          overflow: 'hidden',
+          boxShadow: '0 30px 80px rgba(0,0,0,0.7)'
+        }}
+      >
+        {/* Header */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px 12px' }}>
+          <div>
+            <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.08em', color: 'var(--accent-ruby)', textTransform: 'uppercase' }}>
+              2026 Wrapped · Story
+            </div>
+            <div style={{ fontSize: '15px', fontWeight: 800, color: '#ffffff', marginTop: '2px' }}>
+              {slide.label}
+              <span style={{ color: 'var(--text-muted)', fontWeight: 600, fontSize: '12px', marginLeft: '8px' }}>
+                {slideIdx + 1} / {total}
+              </span>
+            </div>
+          </div>
+          <button
+            type="button" onClick={onClose} aria-label="Close story"
+            style={{
+              background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)',
+              borderRadius: '8px', width: '34px', height: '34px',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              color: 'var(--text-secondary)', cursor: 'pointer'
+            }}
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* Progress segments */}
+        <div style={{ display: 'flex', gap: '6px', padding: '0 20px 12px' }}>
+          {WRAPPED_SLIDES.map((s, i) => (
+            <div
+              key={s.id}
+              onClick={() => setSlideIdx(i)}
+              style={{
+                flex: 1, height: '5px', borderRadius: '3px', cursor: 'pointer',
+                background: i <= slideIdx ? 'var(--accent-ruby)' : 'rgba(255,255,255,0.12)',
+                transition: 'background 0.2s ease'
+              }}
+            />
+          ))}
+        </div>
+
+        {/* Slide stage with tap zones */}
+        <div style={{ position: 'relative', flex: 1, minHeight: '380px', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 8px' }}>
+          {/* Left tap zone */}
+          <button
+            type="button" aria-label="Previous slide"
+            onClick={() => go(-1)} disabled={slideIdx === 0}
+            style={{
+              position: 'absolute', left: 0, top: 0, bottom: 0, width: '22%',
+              background: 'transparent', border: 'none', cursor: slideIdx === 0 ? 'default' : 'pointer'
+            }}
+          />
+          {/* Right tap zone */}
+          <button
+            type="button" aria-label="Next slide"
+            onClick={() => go(1)} disabled={slideIdx === total - 1}
+            style={{
+              position: 'absolute', right: 0, top: 0, bottom: 0, width: '22%',
+              background: 'transparent', border: 'none', cursor: slideIdx === total - 1 ? 'default' : 'pointer'
+            }}
+          />
+
+          <WrappedSlideContent stats={stats} slideIdx={slideIdx} />
+
+          {/* Edge arrows */}
+          <button
+            type="button" onClick={() => go(-1)} disabled={slideIdx === 0}
+            style={{
+              position: 'absolute', left: '6px', top: '50%', transform: 'translateY(-50%)',
+              width: '38px', height: '38px', borderRadius: '50%',
+              background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.14)',
+              color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center',
+              cursor: slideIdx === 0 ? 'default' : 'pointer', opacity: slideIdx === 0 ? 0.3 : 1
+            }}
+          >
+            <ChevronLeft size={18} />
+          </button>
+          <button
+            type="button" onClick={() => go(1)} disabled={slideIdx === total - 1}
+            style={{
+              position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)',
+              width: '38px', height: '38px', borderRadius: '50%',
+              background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.14)',
+              color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center',
+              cursor: slideIdx === total - 1 ? 'default' : 'pointer', opacity: slideIdx === total - 1 ? 0.3 : 1
+            }}
+          >
+            <ChevronRight size={18} />
+          </button>
+        </div>
+
+        {/* Footer actions */}
+        <div style={{ display: 'flex', gap: '10px', padding: '14px 20px 18px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+          <button
+            type="button" className="btn-secondary"
+            onClick={() => onExportSlide(slideIdx)}
+            disabled={isExporting}
+            style={{ flex: 1, height: '42px', fontSize: '13px', gap: '6px', justifyContent: 'center' }}
+          >
+            <Download size={15} />
+            <span>{isExporting ? 'Exporting...' : `Save Slide ${slideIdx + 1} PNG`}</span>
+          </button>
+          {slideIdx === total - 1 && (
+            <button
+              type="button" className="btn-primary"
+              onClick={onExportSlide}
+              disabled={isExporting}
+              style={{ flex: 1, height: '42px', fontSize: '13px', gap: '6px', justifyContent: 'center' }}
+            >
+              <Share2 size={15} />
+              <span>Share Card PNG</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function WrappedSlideContent({ stats, slideIdx }) {
+  const s = stats;
+  const container = { width: '100%', maxWidth: '440px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '12px', padding: '8px 4px' };
+
+  if (slideIdx === 0) {
+    return (
+      <div style={container}>
+        <div style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '0.1em', color: 'var(--accent-ruby)', textTransform: 'uppercase' }}>2026 Wrapped</div>
+        <div style={{ fontSize: '34px', fontWeight: 900, color: '#ffffff', lineHeight: 1.1 }}>Your year<br />in film</div>
+        <div style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>{s.count} screenings · {s.hours.toFixed(0)} hours logged</div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', width: '100%', marginTop: '8px' }}>
+          {s.topPosters.slice(0, 4).map((film, i) => {
+            const title = film.name || film.title || film.Name || '';
+            const poster = film.poster || film.Poster || film.posterUrl || null;
+            return (
+              <div key={i} style={{ position: 'relative', aspectRatio: '2/3', borderRadius: '10px', overflow: 'hidden', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                {poster && <img src={poster} alt={title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} loading="lazy" crossOrigin="anonymous" />}
+                <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: '18px 10px 8px', background: 'linear-gradient(to top, rgba(8,10,15,0.9), transparent)', fontSize: '11px', fontWeight: 700, color: '#fff', textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  if (slideIdx === 1) {
+    return (
+      <div style={container}>
+        <div style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '0.1em', color: 'var(--accent-gold)', textTransform: 'uppercase' }}>Total Screen Time</div>
+        <div style={{ fontSize: '76px', fontWeight: 900, color: '#ffffff', lineHeight: 1 }}>{s.count}</div>
+        <div style={{ fontSize: '15px', color: 'var(--text-secondary)' }}>films watched in 2026</div>
+        <div style={{ fontSize: '44px', fontWeight: 900, color: 'var(--accent-ruby)', marginTop: '14px' }}>{s.hours.toFixed(1)}h</div>
+        <div style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>≈ {(s.hours / 24).toFixed(1)} days of cinema</div>
+      </div>
+    );
+  }
+
+  if (slideIdx === 2) {
+    return (
+      <div style={container}>
+        <div style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '0.1em', color: 'var(--accent-cyan, #38bdf8)', textTransform: 'uppercase' }}>Your Taste</div>
+        <div style={{ fontSize: '52px', fontWeight: 900, color: '#ffffff' }}>{s.topGenre}</div>
+        <div style={{ fontSize: '15px', color: 'var(--text-secondary)' }}>top genre of the year</div>
+        <div style={{ marginTop: '16px', padding: '10px 18px', borderRadius: '999px', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', fontSize: '14px', color: 'var(--text-secondary)' }}>
+          Favorite era: <b style={{ color: '#fff' }}>{s.topDecade}</b>
+        </div>
+      </div>
+    );
+  }
+
+  if (slideIdx === 3) {
+    return (
+      <div style={container}>
+        <div style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '0.1em', color: 'var(--accent-gold)', textTransform: 'uppercase' }}>Biggest Rating Swing</div>
+        {s.swing ? (
+          <>
+            <div style={{ fontSize: '46px', fontWeight: 900, color: '#ffffff' }}>{s.swing.label}</div>
+            <div style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>{s.swing.kind === 'rewatch' ? 'rewatch delta' : 'highest vs lowest rated'}</div>
+            {s.swing.highTitle && (
+              <div style={{ marginTop: '14px', fontSize: '14px', color: 'var(--text-secondary)' }}>
+                <div style={{ color: '#fff', fontWeight: 700 }}>{s.swing.highTitle}</div>
+                {s.swing.lowTitle && <div style={{ marginTop: '4px', opacity: 0.7 }}>{s.swing.lowTitle}</div>}
+              </div>
+            )}
+          </>
+        ) : (
+          <div style={{ fontSize: '18px', color: 'var(--text-secondary)' }}>Not enough ratings to compare.</div>
+        )}
+      </div>
+    );
+  }
+
+  if (slideIdx === 4) {
+    const maxC = Math.max(...s.monthCounts, 1);
+    const busiestIdx = s.monthCounts.indexOf(Math.max(...s.monthCounts));
+    const monthsShort = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    return (
+      <div style={{ ...container, maxWidth: '480px' }}>
+        <div style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '0.1em', color: 'var(--accent-ruby)', textTransform: 'uppercase' }}>Busiest Month</div>
+        <div style={{ fontSize: '40px', fontWeight: 900, color: '#ffffff' }}>{s.busiestMonthLabel}</div>
+        <div style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>{s.busiestMonthCount} screenings</div>
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px', width: '100%', height: '120px', marginTop: '18px' }}>
+          {s.monthCounts.map((c, i) => (
+            <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', height: '100%', justifyContent: 'flex-end' }}>
+              <div style={{ width: '100%', height: `${Math.max(6, (c / maxC) * 88)}px`, borderRadius: '4px', background: i === busiestIdx ? 'var(--accent-ruby)' : 'rgba(255,255,255,0.22)' }} />
+              <span style={{ fontSize: '9px', color: 'var(--text-muted)' }}>{monthsShort[i]}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (slideIdx === 5) {
+    return (
+      <div style={container}>
+        <div style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '0.1em', color: '#38bdf8', textTransform: 'uppercase' }}>Director & Era</div>
+        <div style={{ fontSize: '34px', fontWeight: 900, color: '#ffffff', lineHeight: 1.15 }}>{s.topDirector}</div>
+        <div style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>{s.topDirectorCount} screenings directed</div>
+        <div style={{ marginTop: '16px', padding: '10px 18px', borderRadius: '999px', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', fontSize: '14px', color: 'var(--text-secondary)' }}>
+          Cinema span: <b style={{ color: '#fff' }}>{s.eraLabel}</b>
+        </div>
+      </div>
+    );
+  }
+
+  // Slide 7: persona + recap
+  return (
+    <div style={container}>
+      <div style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '0.1em', color: 'var(--accent-gold)', textTransform: 'uppercase' }}>Taste Persona</div>
+      <div style={{ fontSize: '34px', fontWeight: 900, color: '#ffffff', lineHeight: 1.15 }}>{s.persona?.title || 'Cinephile'}</div>
+      <div style={{ fontSize: '14px', color: 'var(--text-secondary)', maxWidth: '340px' }}>{s.persona?.subtitle}</div>
+      <div style={{ marginTop: '18px', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '8px' }}>
+        {[`${s.count} films`, `${s.hours.toFixed(0)} hours`, s.avgRating ? `★ ${s.avgRating.toFixed(2)} avg` : null, `${s.topGenre} · ${s.topDecade}`].filter(Boolean).map((chip, i) => (
+          <span key={i} style={{ padding: '6px 12px', borderRadius: '999px', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', fontSize: '12.5px', color: 'var(--text-secondary)' }}>{chip}</span>
+        ))}
+      </div>
+      <div style={{ marginTop: '10px', fontSize: '12px', color: 'var(--text-muted)' }}>Use “Save Slide 7 PNG” or the Share Recap card below.</div>
+    </div>
+  );
+}
+
 export default function RewindView({ diary = [], onSelectMovie }) {
   // Extract all unique months and sort descending
   const months = useMemo(() => {
@@ -580,6 +1131,9 @@ export default function RewindView({ diary = [], onSelectMovie }) {
   const [isExporting, setIsExporting] = useState(false);
   const [exportFeedback, setExportFeedback] = useState('');
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+
+  const [isWrappedStoryOpen, setIsWrappedStoryOpen] = useState(false);
+  const [wrappedSlideExporting, setWrappedSlideExporting] = useState(false);
 
   // Synchronize selectedMonth if months array changes
   const activeMonth = months.includes(selectedMonth) ? selectedMonth : (months[0] || '2026-08');
@@ -722,6 +1276,156 @@ export default function RewindView({ diary = [], onSelectMovie }) {
 
   const modalTimeframeLabel = modalPeriod === '2026' ? '2026 Wrapped' : timeframeLabel;
 
+  // Aggregated stats for the 2026 Wrapped story mode (only computed for the 2026 period)
+  const wrappedStats = useMemo(() => {
+    if (modalPeriod !== '2026') return null;
+    const films = modalFilms;
+
+    const mins = films.reduce((acc, f) => acc + (f.runtime || f.Runtime || 110), 0);
+    const hours = mins / 60;
+
+    const genreCounts = {};
+    const decadeCounts = {};
+    const dirCounts = {};
+    const monthCounts = Array(12).fill(0);
+    const yearCounts = {};
+    const years = [];
+    let ratingSum = 0;
+    let ratingN = 0;
+
+    films.forEach((f) => {
+      const g = f.genre || f.Genre || '';
+      g.split(',').map(s => s.trim()).filter(s => s && s !== 'Cinema').forEach(gn => {
+        genreCounts[gn] = (genreCounts[gn] || 0) + 1;
+      });
+      const y = getFilmYear(f);
+      if (y) {
+        years.push(y);
+        const dec = `${Math.floor(y / 10) * 10}s`;
+        decadeCounts[dec] = (decadeCounts[dec] || 0) + 1;
+      }
+      const dir = f.director || f.Director;
+      if (dir && dir !== 'Unknown Director' && dir !== 'Auteur' && dir !== 'Unknown') {
+        dir.split(',').map(d => d.trim()).filter(d => d && d !== 'Auteur').forEach(d => {
+          dirCounts[d] = (dirCounts[d] || 0) + 1;
+        });
+      }
+      const my = getMonthYear(f);
+      if (my && my.startsWith('2026-')) {
+        const mIdx = parseInt(my.slice(5, 7), 10) - 1;
+        if (mIdx >= 0 && mIdx < 12) monthCounts[mIdx] += 1;
+      }
+      const ds = getFilmDateStr(f);
+      if (ds && ds.startsWith('2026-')) {
+        const yy = ds.slice(0, 4);
+        yearCounts[yy] = (yearCounts[yy] || 0) + 1;
+      }
+      const r = normalizeRating(f.rating ?? f.Rating);
+      if (r !== null) { ratingSum += r; ratingN += 1; }
+    });
+
+    const topGenre = Object.keys(genreCounts).sort((a, b) => genreCounts[b] - genreCounts[a])[0] || 'Cinema';
+    const topDecade = Object.keys(decadeCounts).sort((a, b) => decadeCounts[b] - decadeCounts[a])[0] || 'N/A';
+    const topDirectorEntry = Object.entries(dirCounts).sort((a, b) => b[1] - a[1])[0];
+    const topDirector = topDirectorEntry?.[0] || 'Various Auteurs';
+    const busiestIdx = monthCounts.indexOf(Math.max(...monthCounts));
+    const busiestMonthLabel = busiestIdx >= 0 && Math.max(...monthCounts) > 0
+      ? new Date(2026, busiestIdx, 1).toLocaleDateString('en-US', { month: 'long' })
+      : 'N/A';
+    const busiestMonthCount = busiestIdx >= 0 ? monthCounts[busiestIdx] : 0;
+    const oldestYear = years.length ? Math.min(...years) : null;
+    const newestYear = years.length ? Math.max(...years) : null;
+    const avgRating = ratingN > 0 ? ratingSum / ratingN : null;
+
+    // Rating swing: rewatch delta if a rewatched film exists, else highest vs lowest rated
+    const byTitle = {};
+    let swing = null;
+    films.forEach((f) => {
+      const title = (f.name || f.title || f.Name || '').toLowerCase().trim();
+      const year = getFilmYear(f) || '';
+      const key = `${title}_${year}`;
+      const r = normalizeRating(f.rating ?? f.Rating);
+      const isRewatch = f.rewatch === true || f.Rewatch === 'Yes' || f.rewatch === 'Yes';
+      if (!byTitle[key]) byTitle[key] = { first: null, rewatch: null };
+      if (isRewatch && r !== null) byTitle[key].rewatch = r;
+      else if (r !== null && byTitle[key].first === null) byTitle[key].first = r;
+    });
+    let bestDelta = null;
+    Object.entries(byTitle).forEach(([key, pair]) => {
+      if (pair.first !== null && pair.rewatch !== null) {
+        const delta = pair.rewatch - pair.first;
+        if (!bestDelta || Math.abs(delta) > Math.abs(bestDelta.delta)) {
+          bestDelta = { delta, title: key.split('_')[0] };
+        }
+      }
+    });
+    if (bestDelta) {
+      swing = {
+        kind: 'rewatch',
+        title: bestDelta.title,
+        delta: bestDelta.delta,
+        label: `${bestDelta.delta >= 0 ? '+' : ''}${bestDelta.delta.toFixed(1)}★ on rewatch`
+      };
+    } else {
+      const rated = films
+        .map(f => ({ f, r: normalizeRating(f.rating ?? f.Rating) }))
+        .filter(x => x.r !== null)
+        .sort((a, b) => b.r - a.r);
+      if (rated.length >= 2) {
+        const hi = rated[0];
+        const lo = rated[rated.length - 1];
+        swing = {
+          kind: 'spread',
+          title: `${(hi.f.name || hi.f.title || hi.f.Name || 'Top').split(' ')[0]} vs ${(lo.f.name || lo.f.title || lo.f.Name || 'Lowest').split(' ')[0]}`,
+          delta: hi.r - lo.r,
+          label: `★ ${hi.r.toFixed(1)} → ★ ${lo.r.toFixed(1)}`,
+          highTitle: hi.f.name || hi.f.title || hi.f.Name,
+          lowTitle: lo.f.name || lo.f.title || lo.f.Name
+        };
+      }
+    }
+
+    const persona = deriveTastePersona(films, avgRating, {
+      eraSpan: oldestYear && newestYear ? newestYear - oldestYear : 0,
+      eraLabel: oldestYear && newestYear ? `${oldestYear} – ${newestYear}` : 'N/A',
+      distinctDirectors: Object.keys(dirCounts).length,
+      topDirector
+    });
+
+    // Unique top-4 posters by rating then recency
+    const seen = new Set();
+    const topPosters = [...films]
+      .sort((a, b) => (normalizeRating(b.rating ?? b.Rating) ?? 0) - (normalizeRating(a.rating ?? a.Rating) ?? 0))
+      .filter(f => {
+        const title = (f.name || f.title || f.Name || '').toLowerCase().trim();
+        const key = `${title}_${getFilmYear(f) || ''}`;
+        if (seen.has(key) || seen.has(title)) return false;
+        seen.add(key); seen.add(title);
+        return true;
+      })
+      .slice(0, 4);
+
+    return {
+      films,
+      count: films.length,
+      hours,
+      avgRating,
+      topGenre,
+      topDecade,
+      topDirector,
+      topDirectorCount: topDirectorEntry?.[1] || 0,
+      busiestMonthLabel,
+      busiestMonthCount,
+      monthCounts,
+      oldestYear,
+      newestYear,
+      eraLabel: oldestYear && newestYear ? `${oldestYear} – ${newestYear}` : 'N/A',
+      swing,
+      persona,
+      topPosters
+    };
+  }, [modalPeriod, modalFilms]);
+
   const buildCard = () => {
     const isWrapped2026 = modalPeriod === '2026';
     if (aspectRatio === 'story') {
@@ -820,6 +1524,32 @@ export default function RewindView({ diary = [], onSelectMovie }) {
       console.error(err);
     } finally {
       setIsExporting(false);
+    }
+  };
+
+  const handleExportWrappedSlide = async (slideIdx) => {
+    if (!wrappedStats) return;
+    // Final slide exports the full share card; earlier slides export their own PNG
+    if (slideIdx === undefined || slideIdx === WRAPPED_SLIDES.length - 1) {
+      await handleDownloadPng();
+      return;
+    }
+    setWrappedSlideExporting(true);
+    try {
+      const blob = await exportWrappedSlidePng(wrappedStats, slideIdx);
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `cinefy_2026_wrapped_slide_${slideIdx + 1}.png`;
+      link.click();
+      URL.revokeObjectURL(url);
+      confetti({ particleCount: 40, spread: 55, origin: { y: 0.6 } });
+      triggerFeedback('Downloaded!');
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setWrappedSlideExporting(false);
     }
   };
 
@@ -1042,6 +1772,32 @@ export default function RewindView({ diary = [], onSelectMovie }) {
               </div>
             </div>
 
+            {modalPeriod === '2026' && wrappedStats && (
+              <button
+                type="button"
+                onClick={() => setIsWrappedStoryOpen(true)}
+                style={{
+                  width: '100%',
+                  height: '46px',
+                  borderRadius: '12px',
+                  border: '1px solid rgba(251, 54, 64, 0.55)',
+                  background: 'linear-gradient(135deg, rgba(251,54,64,0.22), rgba(245,196,81,0.14))',
+                  color: '#ffffff',
+                  fontSize: '14px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  letterSpacing: '0.02em'
+                }}
+              >
+                <Sparkles size={16} style={{ color: 'var(--accent-gold)' }} />
+                <span>▶ Play 2026 Wrapped</span>
+              </button>
+            )}
+
             <div style={{
               minHeight: '320px',
               maxHeight: '420px',
@@ -1098,6 +1854,15 @@ export default function RewindView({ diary = [], onSelectMovie }) {
             </div>
           </div>
         </div>
+      )}
+
+      {isWrappedStoryOpen && wrappedStats && (
+        <WrappedStoryOverlay
+          stats={wrappedStats}
+          onClose={() => setIsWrappedStoryOpen(false)}
+          onExportSlide={handleExportWrappedSlide}
+          isExporting={wrappedSlideExporting || isExporting}
+        />
       )}
 
       {monthFilms.length === 0 ? (

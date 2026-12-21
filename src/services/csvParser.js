@@ -1,5 +1,4 @@
 // src/services/csvParser.js
-import JSZip from 'jszip';
 import { fetchMovieMetadataByName } from './tmdb';
 
 export function parseCSVText(csvText) {
@@ -77,7 +76,7 @@ export function parseCSVText(csvText) {
   return rows;
 }
 
-export async function processLetterboxdFiles(files, onProgress) {
+export async function processLetterboxdFiles(files, onProgress, existing = null) {
   const fileDataMap = {};
 
   const assignCsvText = (rawPath, text) => {
@@ -107,6 +106,7 @@ export async function processLetterboxdFiles(files, onProgress) {
   for (const file of files) {
     const lowerName = file.name.toLowerCase();
     if (lowerName.endsWith('.zip') || file.type === 'application/zip') {
+      const { default: JSZip } = await import('jszip');
       const zip = await JSZip.loadAsync(file);
       const entries = Object.entries(zip.files);
       for (const [entryPath, zipEntry] of entries) {
@@ -190,7 +190,7 @@ export async function processLetterboxdFiles(files, onProgress) {
   // Track existing keys to add non-diary review/rating rows
   const seenEntries = new Set();
 
-  const diary = baseRows.map((row, i) => {
+  let diary = baseRows.map((row, i) => {
     const name = (row['Name'] || row['name'] || row['Title'] || '').trim();
     const cleanName = name.toLowerCase();
     if (!name || cleanName === 'untitled') return null;
@@ -292,7 +292,7 @@ export async function processLetterboxdFiles(files, onProgress) {
   }
 
   // Build undated historical watchedOnly catalog from watched.csv + ratings.csv (deduplicated by Name + Year)
-  const watchedOnly = [];
+  let watchedOnly = [];
   const seenWatchedOnly = new Set();
   const historicalSources = [
     ...(fileDataMap['watched'] || []),
@@ -363,9 +363,10 @@ export async function processLetterboxdFiles(files, onProgress) {
     return db - da;
   });
 
+
   // 3. Instant Watchlist Parsing (filtering out films already watched/logged)
   const rawWatch = fileDataMap['watchlist'] || [];
-  const watchlist = rawWatch
+  let watchlist = rawWatch
     .filter((row) => {
       const name = (row['Name'] || row['name'] || row['Title'] || '').trim().toLowerCase();
       const year = parseInt(row['Year'] || row['year'], 10) || '';
@@ -382,9 +383,73 @@ export async function processLetterboxdFiles(files, onProgress) {
         director: row['Director'] || '',
         genre: row['Genres'] || row['Genre'] || '',
         overview: row['Overview'] || '',
-        poster: null
+        poster: null,
+        dateAdded: row['Date'] || row['date'] || row['Date Added'] || row['date_added'] || row['Added'] || null
       };
     });
+  // 3. Optional incremental re-import: drop rows already present in the user's library
+  const hasExisting = Boolean(existing && (existing.diary?.length || existing.watchedOnly?.length || existing.watchlist?.length));
+  let addedDiaryCount = diary.length;
+  let addedWatchedCount = watchedOnly.length;
+  let addedWatchlistCount = watchlist.length;
+  if (hasExisting) {
+    const filmKey = (name, year) => `${(name || '').trim().toLowerCase()}_${year || ''}`;
+    const diaryKey = (name, year, date) => `${filmKey(name, year)}|${date || ''}`;
+
+    const existingDiaryKeys = new Set();
+    const existingFilmKeys = new Set();
+    (existing.diary || []).forEach((e) => {
+      const n = e?.name || e?.title || e?.Name || '';
+      const y = e?.year || e?.Year || null;
+      const d = e?.date || e?.watchedDate || e?.Watched_Date || e?.Date || '';
+      existingDiaryKeys.add(diaryKey(n, y, d));
+      existingDiaryKeys.add(diaryKey(n, y, ''));
+      existingFilmKeys.add(filmKey(n, y));
+    });
+    (existing.watchedOnly || []).forEach((e) => {
+      const n = e?.name || e?.title || e?.Name || '';
+      const y = e?.year || e?.Year || null;
+      existingFilmKeys.add(filmKey(n, y));
+    });
+    (existing.watchlist || []).forEach((e) => {
+      const n = e?.name || e?.title || e?.Name || '';
+      const y = e?.year || e?.Year || null;
+      existingFilmKeys.add(filmKey(n, y));
+    });
+
+    // Deduplicate incoming rows among themselves first (stable, order-preserving)
+    const seenIncomingDiary = new Set();
+    const seenIncomingFilm = new Set();
+    diary = diary.filter((e) => {
+      const dk = diaryKey(e.name, e.year, e.date);
+      const fk = filmKey(e.name, e.year);
+      // Dated logs dedupe on (name, year, date); undated logs dedupe on (name, year)
+      const isDup = seenIncomingDiary.has(dk) ||
+        existingDiaryKeys.has(dk) ||
+        (!e.date && (seenIncomingDiary.has(`${fk}|`) || existingDiaryKeys.has(`${fk}|`)));
+      seenIncomingDiary.add(dk);
+      if (!e.date) seenIncomingDiary.add(`${fk}|`);
+      return !isDup;
+    });
+
+    watchedOnly = watchedOnly.filter((e) => {
+      const fk = filmKey(e.name, e.year);
+      const isDup = seenIncomingFilm.has(fk) || existingFilmKeys.has(fk) || diary.some((d) => filmKey(d.name, d.year) === fk && !d.date);
+      seenIncomingFilm.add(fk);
+      return !isDup;
+    });
+
+    watchlist = watchlist.filter((e) => {
+      const fk = filmKey(e.name, e.year);
+      const isDup = seenIncomingFilm.has(fk) || existingFilmKeys.has(fk) || diary.some((d) => filmKey(d.name, d.year) === fk);
+      seenIncomingFilm.add(fk);
+      return !isDup;
+    });
+
+    addedDiaryCount = diary.length;
+    addedWatchedCount = watchedOnly.length;
+    addedWatchlistCount = watchlist.length;
+  }
 
   // Extract profile.csv if present
   let profile = null;
@@ -452,7 +517,10 @@ export async function processLetterboxdFiles(files, onProgress) {
       historicalWatchedCount: watchedOnly.length,
       watchlistCount: watchlist.length,
       likedCount,
-      hasProfile: Boolean(profile)
+      hasProfile: Boolean(profile),
+      addedCounts: hasExisting
+        ? { diary: addedDiaryCount, watched: addedWatchedCount, watchlist: addedWatchlistCount }
+        : null
     }
   };
 }

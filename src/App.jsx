@@ -1,20 +1,22 @@
 // src/App.jsx
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import CinefyNavbar from './components/CinefyNavbar';
 import QuickLogModal from './components/QuickLogModal';
 import { markActiveSlotCompletedByFilm } from './services/rotationService';
 import UploadModal from './components/UploadModal';
 import { supabase, isSupabaseConfigured } from './services/supabaseClient';
 import { fetchMovieMetadataByName, getCachedMovieMetadata } from './services/tmdb';
+import { COLLECTION_KEYS, loadCollection, persistCollection, clearCollection } from './utils/storage';
+import { downloadLetterboxdCsv } from './utils/exportLetterboxd';
 
 import HomeView from './views/HomeView';
 import DiaryView from './views/DiaryView';
 import WatchlistView from './views/WatchlistView';
-import RewindView from './views/RewindView';
-import MixesView from './views/MixesView';
-import AnalyticsView from './views/AnalyticsView';
-
 import userLibrary from './data/userLibrary.json';
+
+const RewindView = lazy(() => import('./views/RewindView'));
+const MixesView = lazy(() => import('./views/MixesView'));
+const AnalyticsView = lazy(() => import('./views/AnalyticsView'));
 
 const TAB_TITLES = {
   home: 'Cinefy • Home',
@@ -210,6 +212,7 @@ export default function App() {
   // Optional Supabase Auth & Cloud Sync
   const [user, setUser] = useState(null);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const diaryRef = useRef(diary);
   const watchlistRef = useRef(watchlist);
   const libraryModeRef = useRef(libraryMode);
@@ -218,6 +221,79 @@ export default function App() {
   useEffect(() => { diaryRef.current = diary; }, [diary]);
   useEffect(() => { watchlistRef.current = watchlist; }, [watchlist]);
   useEffect(() => { libraryModeRef.current = libraryMode; }, [libraryMode]);
+
+  // IndexedDB hydration: collections load async on mount; localStorage is migrated automatically.
+  const [collectionsHydrated, setCollectionsHydrated] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [diaryRaw, catalogRaw, watchlistRaw] = await Promise.all([
+        loadCollection('cinefy_idb_diary', COLLECTION_KEYS.diary),
+        loadCollection('cinefy_idb_watched_catalog', COLLECTION_KEYS.watchedCatalog),
+        loadCollection('cinefy_idb_watchlist', COLLECTION_KEYS.watchlist)
+      ]);
+      if (!active) return;
+
+      const mode = localStorage.getItem('cinefy_library_mode');
+      const isEmptyMode = mode === 'empty';
+
+      if (diaryRaw !== null && !isEmptyMode) {
+        try {
+          const parsed = JSON.parse(diaryRaw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setDiary(parsed
+              .filter((item) => {
+                if (!item?.name || item.name.trim().toLowerCase() === 'untitled') return false;
+                if (typeof item.id === 'string' && item.id.startsWith('hist_log_') && (!item.date || item.monthYear === 'Undated')) {
+                  return false;
+                }
+                return true;
+              })
+              .map((item, idx) => {
+                const rawRating = item.rating ?? item.Rating;
+                const numRating = rawRating !== undefined && rawRating !== null && rawRating !== '' ? Number(rawRating) : undefined;
+                const rating = numRating !== undefined && Number.isFinite(numRating) && numRating > 0
+                  ? Math.min(5, Math.max(0, numRating > 5 ? numRating / 2 : numRating))
+                  : undefined;
+                return {
+                  ...item,
+                  rating,
+                  id: item.id !== undefined && item.id !== null ? item.id : `log_${idx}_${Date.now()}`
+                };
+              }));
+          }
+        } catch {
+          // corrupted payload — keep current state
+        }
+      }
+
+      if (catalogRaw !== null && !isEmptyMode) {
+        try {
+          const parsed = JSON.parse(catalogRaw);
+          if (Array.isArray(parsed)) {
+            setWatchedCatalog(parsed.filter((item) => item?.name && item.name.trim().toLowerCase() !== 'untitled'));
+          }
+        } catch {
+          // corrupted payload — keep current state
+        }
+      }
+
+      if (watchlistRaw !== null && !isEmptyMode) {
+        try {
+          const parsed = JSON.parse(watchlistRaw);
+          if (Array.isArray(parsed)) {
+            setWatchlist(parsed.filter((item) => item?.name && item.name.trim().toLowerCase() !== 'untitled'));
+          }
+        } catch {
+          // corrupted payload — keep current state
+        }
+      }
+
+      setCollectionsHydrated(true);
+    })();
+    return () => { active = false; };
+  }, []);
 
   const upsertRowsToCloud = useCallback(async (rows) => {
     if (!supabase || !rows || rows.length === 0) return;
@@ -266,6 +342,7 @@ export default function App() {
   const syncWithCloud = useCallback(async (authUser) => {
     if (!supabase || !authUser?.id) return;
     setIsSyncing(true);
+    let didSync = false;
     try {
       const [{ data: remoteRows, error }, { data: remoteDiaryRows, error: diaryError }] = await Promise.all([
         supabase
@@ -485,8 +562,10 @@ export default function App() {
           await upsertDiaryEntriesToCloud(diaryEntryRows);
         }
       }
+      didSync = true;
     } finally {
       setIsSyncing(false);
+      if (didSync) setLastSyncedAt(new Date());
     }
   }, [upsertRowsToCloud, upsertDiaryEntriesToCloud]);
 
@@ -522,6 +601,25 @@ export default function App() {
       authListener?.subscription?.unsubscribe();
     };
   }, [syncWithCloud]);
+
+  // Debounced auto-sync: push local library changes to Supabase while signed in
+  const initialSyncDoneRef = useRef(false);
+  useEffect(() => {
+    if (!user?.id || !supabase || !collectionsHydrated) return undefined;
+    const timer = setTimeout(() => {
+      if (initialSyncDoneRef.current) {
+        syncWithCloud(user);
+      } else {
+        initialSyncDoneRef.current = true;
+      }
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [user, diary, watchlist, watchedCatalog, collectionsHydrated, syncWithCloud]);
+
+  // Reset initial-sync guard on sign-out / user change
+  useEffect(() => {
+    if (!user?.id) initialSyncDoneRef.current = false;
+  }, [user]);
 
   // Sync continue-watching progress updates to cloud when signed in
   useEffect(() => {
@@ -607,22 +705,16 @@ export default function App() {
     }
   }, [currentTab, isQuickLogOpen]);
 
-  // Save to localStorage whenever diary or watchlist updates
+  // Persist collections to IndexedDB whenever they update (localStorage migrated on first load)
   useEffect(() => {
-    try {
-      localStorage.setItem('cinefy_diary', JSON.stringify(diary));
-    } catch (e) {
-      console.warn("Failed to persist diary to localStorage:", e);
-    }
-  }, [diary]);
+    if (!collectionsHydrated) return;
+    persistCollection('cinefy_idb_diary', COLLECTION_KEYS.diary, JSON.stringify(diary));
+  }, [diary, collectionsHydrated]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('cinefy_watched_catalog', JSON.stringify(watchedCatalog));
-    } catch (e) {
-      console.warn("Failed to persist watchedCatalog to localStorage:", e);
-    }
-  }, [watchedCatalog]);
+    if (!collectionsHydrated) return;
+    persistCollection('cinefy_idb_watched_catalog', COLLECTION_KEYS.watchedCatalog, JSON.stringify(watchedCatalog));
+  }, [watchedCatalog, collectionsHydrated]);
 
   const totalWatchedCount = useMemo(() => {
     const seen = new Set();
@@ -646,12 +738,9 @@ export default function App() {
   }, [libraryMode]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('cinefy_watchlist', JSON.stringify(watchlist));
-    } catch (e) {
-      console.warn("Failed to persist watchlist to localStorage:", e);
-    }
-  }, [watchlist]);
+    if (!collectionsHydrated) return;
+    persistCollection('cinefy_idb_watchlist', COLLECTION_KEYS.watchlist, JSON.stringify(watchlist));
+  }, [watchlist, collectionsHydrated]);
 
   // Silent, throttled background TMDB metadata hydration
   const hydratedKeysRef = useRef(new Set());
@@ -951,6 +1040,9 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+    clearCollection('cinefy_idb_diary', COLLECTION_KEYS.diary);
+    clearCollection('cinefy_idb_watched_catalog', COLLECTION_KEYS.watchedCatalog);
+    clearCollection('cinefy_idb_watchlist', COLLECTION_KEYS.watchlist);
   };
 
   const handleExportBackup = () => {
@@ -966,6 +1058,10 @@ export default function App() {
     a.download = `cinefy-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportLetterboxd = () => {
+    downloadLetterboxdCsv(diary);
   };
 
   const handleOpenQuickLog = (film = null) => {
@@ -989,12 +1085,14 @@ export default function App() {
         onLoadDemoProfile={handleLoadDemoProfile}
         onClearLocalData={handleClearLocalData}
         onExportBackup={handleExportBackup}
+        onExportLetterboxd={handleExportLetterboxd}
         libraryMode={libraryMode}
         onSelectMovie={(m) => handleOpenQuickLog(m)}
         totalFilms={diary.length}
         watchlistCount={watchlist.length}
         user={user}
         isSyncing={isSyncing}
+        lastSyncedAt={lastSyncedAt}
         isAuthConfigured={isSupabaseConfigured}
         onSignInEmail={handleSignInEmail}
         onSignInGoogle={handleSignInGoogle}
@@ -1003,73 +1101,77 @@ export default function App() {
 
       {/* 2. Main Centered Cinema Content */}
       <main className="cf-main-wrapper">
-        <div className="cf-container">
-          {currentTab === 'home' && (
-            <HomeView
-              diary={diary}
-              watchlist={watchlist}
-              totalWatchedCount={totalWatchedCount}
-              libraryMode={libraryMode}
-              onOpenUpload={() => setIsUploadOpen(true)}
-              onLoadDemoProfile={handleLoadDemoProfile}
-              onClearLocalData={handleClearLocalData}
-              onSelectMovie={handleOpenQuickLog}
-              onSelectMix={handleSelectMix}
-              onNavigate={setCurrentTab}
-            />
-          )}
+        <Suspense fallback={
+          <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div style={{ width: '28px', height: '28px', borderRadius: '50%', border: '3px solid rgba(251,54,64,0.25)', borderTopColor: 'var(--accent-ruby)', animation: 'cf-spin 0.8s linear infinite' }} />
+          </div>
+        }>
+        {currentTab === 'home' && (
+          <HomeView
+            diary={diary}
+            watchlist={watchlist}
+            totalWatchedCount={totalWatchedCount}
+            libraryMode={libraryMode}
+            onOpenUpload={() => setIsUploadOpen(true)}
+            onLoadDemoProfile={handleLoadDemoProfile}
+            onClearLocalData={handleClearLocalData}
+            onSelectMovie={handleOpenQuickLog}
+            onSelectMix={handleSelectMix}
+            onNavigate={setCurrentTab}
+          />
+        )}
 
-          {currentTab === 'diary' && (
-            <DiaryView
-              diary={diary}
-              totalWatchedCount={totalWatchedCount}
-              onSelectMovie={handleOpenQuickLog}
-              onDeleteMovie={handleDeleteFilm}
-            />
-          )}
+        {currentTab === 'diary' && (
+          <DiaryView
+            diary={diary}
+            totalWatchedCount={totalWatchedCount}
+            onSelectMovie={handleOpenQuickLog}
+            onDeleteMovie={handleDeleteFilm}
+          />
+        )}
 
-          {currentTab === 'rewind' && (
-            <RewindView
-              diary={diary}
-              onSelectMovie={handleOpenQuickLog}
-            />
-          )}
+        {currentTab === 'rewind' && (
+          <RewindView
+            diary={diary}
+            onSelectMovie={handleOpenQuickLog}
+          />
+        )}
 
-          {currentTab === 'watchlist' && (
-            <WatchlistView
-              watchlist={watchlist}
-              diary={[...diary, ...watchedCatalog]}
-              userId={user?.id}
-              onSelectMovie={handleOpenQuickLog}
-              onRemoveFromWatchlist={(film) => {
-                setWatchlist(prev => prev.filter(w => !isSameFilm(w, film)));
-                if (user?.id) {
-                  const tid = getTmdbId(film);
-                  if (tid && !diaryRef.current.some((d) => getTmdbId(d) === tid)) {
-                    deleteFromCloud(user.id, tid);
-                  }
+        {currentTab === 'watchlist' && (
+          <WatchlistView
+            watchlist={watchlist}
+            diary={[...diary, ...watchedCatalog]}
+            userId={user?.id}
+            onSelectMovie={handleOpenQuickLog}
+            onRemoveFromWatchlist={(film) => {
+              setWatchlist(prev => prev.filter(w => !isSameFilm(w, film)));
+              if (user?.id) {
+                const tid = getTmdbId(film);
+                if (tid && !diaryRef.current.some((d) => getTmdbId(d) === tid)) {
+                  deleteFromCloud(user.id, tid);
                 }
-              }}
-            />
-          )}
+              }
+            }}
+          />
+        )}
 
-          {currentTab === 'mixes' && (
-            <MixesView
-              diary={[...diary, ...watchedCatalog]}
-              watchlist={watchlist}
-              onSelectMovie={handleOpenQuickLog}
-              activeMix={activeMix}
-            />
-          )}
+        {currentTab === 'mixes' && (
+          <MixesView
+            diary={[...diary, ...watchedCatalog]}
+            watchlist={watchlist}
+            onSelectMovie={handleOpenQuickLog}
+            activeMix={activeMix}
+          />
+        )}
 
-          {currentTab === 'analytics' && (
-            <AnalyticsView
-              diary={diary}
-              watchlist={watchlist}
-              onSelectMovie={handleOpenQuickLog}
-            />
-          )}
-        </div>
+        {currentTab === 'analytics' && (
+          <AnalyticsView
+            diary={diary}
+            watchlist={watchlist}
+            onSelectMovie={handleOpenQuickLog}
+          />
+        )}
+        </Suspense>
       </main>
 
       {/* Modals */}

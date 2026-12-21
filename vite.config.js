@@ -12,6 +12,22 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       host: true
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('react-dom') || /node_modules\/react\//.test(id) || id.includes('/react/')) {
+              return 'react-vendor';
+            }
+            if (id.includes('@supabase')) {
+              return 'supabase';
+            }
+            return undefined;
+          }
+        }
+      }
     }
   };
 });

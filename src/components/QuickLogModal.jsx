@@ -559,6 +559,14 @@ export default function QuickLogModal({
   const hasPendingCwSyncRef = useRef(false);
   const hasAutoCompletedRotationRef = useRef(false);
 
+
+  const [watchRegion] = useState(() => {
+    try {
+      return localStorage.getItem('cinefy_region') || 'ID';
+    } catch {
+      return 'ID';
+    }
+  });
   // Status State
   const [isSearching, setIsSearching] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -619,7 +627,7 @@ export default function QuickLogModal({
         setIsRewatch(Boolean(matched.rewatch));
       } else {
         setActiveLogId(null);
-        setRating(normalizeStarRating(selectedMovie.rating, 4.0));
+        setRating(normalizeStarRating(selectedMovie.rating, null));
         setReview('');
         setWatchDate(new Date().toISOString().split('T')[0]);
         setIsFavorite(false);
@@ -953,6 +961,22 @@ export default function QuickLogModal({
       onWatchlist: dedupeFilms((watchlist || []).filter(matchesPerson))
     };
   }, [selectedPerson, diary, watchlist, personCreditFilms]);
+
+  // Filmography with user's library films (diary/watchlist) sorted to the top
+  const personCreditFilmsSorted = useMemo(() => {
+    if (!personCreditFilms.length) return personCreditFilms;
+    const isInLibrary = (film) => {
+      const filmObj = {
+        id: film.id,
+        title: film.title,
+        name: film.title,
+        year: film.year || (film.release_date ? parseInt(film.release_date.split('-')[0], 10) : null)
+      };
+      return personLibraryMatches.inDiary.some(d => isSameFilm(d, filmObj)) ||
+        personLibraryMatches.onWatchlist.some(w => isSameFilm(w, filmObj));
+    };
+    return [...personCreditFilms].sort((a, b) => (isInLibrary(b) ? 1 : 0) - (isInLibrary(a) ? 1 : 0));
+  }, [personCreditFilms, personLibraryMatches]);
 
   // Sync Continue Watching state when selectedMovie changes
   useEffect(() => {
@@ -2237,7 +2261,7 @@ export default function QuickLogModal({
                                 textTransform: 'uppercase',
                                 color: 'var(--text-muted)'
                               }}>
-                                Where to Stream / Rent ({wp.region})
+                                Where to Stream / Rent ({watchRegion})
                               </span>
                             </div>
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
@@ -2641,13 +2665,13 @@ export default function QuickLogModal({
                               </div>
                             )}
 
-                            {personCreditFilms.length > 0 && (
+                            {personCreditFilmsSorted.length > 0 && (
                               <div className="person-filmography-section">
                                 <div className="person-mini-drawer-group-label">
-                                  Full Filmography ({personCreditFilms.length})
+                                  Full Filmography ({personCreditFilmsSorted.length})
                                 </div>
                                 <div className="person-filmography-strip">
-                                  {personCreditFilms.map((film) => {
+                                  {personCreditFilmsSorted.map((film) => {
                                     const fYear = film.year || (film.release_date ? parseInt(film.release_date.split('-')[0], 10) : null);
                                     const posterSrc = film.posterUrl || film.poster || (film.poster_path ? `${TMDB_IMAGE_BASE}${film.poster_path}` : null);
                                     const roleLabel = film.character || film.job || '';

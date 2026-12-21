@@ -42,6 +42,13 @@ const getFilmDecade = (film) => {
   return Number.isFinite(y) && y >= 1880 ? Math.floor(y / 10) * 10 : null;
 };
 
+const FALLBACK_RUNTIME_MINS = 110;
+
+const getRuntimeMins = (film) => {
+  const n = Number(film?.runtime || film?.Runtime || 0);
+  return Number.isFinite(n) && n > 0 ? n : FALLBACK_RUNTIME_MINS;
+};
+
 const rankCoFeatures = (opening, candidates) => {
   if (!opening || !candidates.length) return [];
   const openVibe = classifyMovieVibe(opening);
@@ -106,6 +113,20 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
     () => (watchlist || []).filter((item) => !item?.watched),
     [watchlist]
   );
+
+  // True unwatched-film totals per mix playlist (mix.films is capped at 16 by the engine)
+  const mixUnwatchedCounts = useMemo(() => {
+    const watchedTitles = new Set(
+      (diary || []).map((f) => (f.name || f.title || f.Name || '').toLowerCase().trim())
+    );
+    const counts = {};
+    for (const m of mixes) {
+      counts[m.id] = m.films.filter(
+        (f) => !watchedTitles.has((f.name || f.title || f.Name || '').toLowerCase().trim())
+      ).length;
+    }
+    return counts;
+  }, [mixes, diary]);
   const [openingKey, setOpeningKey] = useState(() =>
     unwatchedWatchlist[0] ? getFilmKey(unwatchedWatchlist[0], 0) : ''
   );
@@ -204,6 +225,17 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
     return rankCoFeatures(openingFeature, remaining);
   }, [openingFeature, unwatchedWatchlist, runtimeMap]);
 
+  // Combined runtime + estimated end time for the double feature (assumes a 20:00 start)
+  const doubleFeatureTotals = useMemo(() => {
+    if (!openingFeature) return null;
+    const totalMins = getRuntimeMins(openingFeature) + coFeatures.reduce((sum, cf) => sum + getRuntimeMins(cf.film), 0);
+    const endMins = (20 * 60 + Math.round(totalMins)) % (24 * 60);
+    const endHour = Math.floor(endMins / 60);
+    const endMin = endMins % 60;
+    const endLabel = `${String(endHour).padStart(2, '0')}:${String(endMin).padStart(2, '0')}`;
+    return { totalMins: Math.round(totalMins), endLabel };
+  }, [openingFeature, coFeatures]);
+
   const handleRandomizeOpening = () => {
     if (unwatchedWatchlist.length <= 1) return;
     const pool = unwatchedWatchlist.filter((f, idx) => getFilmKey(f, idx) !== openingKey);
@@ -255,6 +287,11 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
           <p className="double-feature-subtitle">
             Pick an opening feature from your queue to rank 3 complementary co-features.
           </p>
+          {doubleFeatureTotals && (
+            <p className="double-feature-subtitle" style={{ marginTop: '4px', fontWeight: 700, color: 'var(--accent-gold)' }}>
+              Total Runtime: {doubleFeatureTotals.totalMins}m • Ends at {doubleFeatureTotals.endLabel}
+            </p>
+          )}
         </div>
 
         <div className="double-feature-controls">
@@ -348,7 +385,9 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
                     </span>
                   )}
                 </div>
-                <span className="double-feature-pill">{rationale}</span>
+                <span className="double-feature-pill">
+                  {rationale || (idx === 2 ? 'Contrast Pick • Different vibe for contrast' : 'Watchlist pairing')}
+                </span>
               </div>
             </div>
           </div>
@@ -433,7 +472,9 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
                 >
                   {mix.title}
                 </div>
-                <div className="mix-deck-vibe">{mix.films.length} unwatched films</div>
+                <div className="mix-deck-vibe">
+                  {mixUnwatchedCounts[mix.id] ?? mix.films.length} unwatched films
+                </div>
               </div>
             );
           })}

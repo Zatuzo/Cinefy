@@ -15,7 +15,9 @@ import {
   Dice5,
   X,
   Clock,
-  ChevronDown
+  ChevronDown,
+  Timer,
+  History
 } from 'lucide-react';
 import MovieCard from '../components/MovieCard';
 import PosterImage from '../components/PosterImage';
@@ -28,6 +30,48 @@ const QUICK_CHIPS = [
   { id: 'classic', label: 'Classic (< 1980)' },
   { id: 'unlogged', label: 'Unrated / Unlogged' }
 ];
+
+// Parse a watchlist "date added" value (ISO date, datetime, or epoch ms) into epoch ms
+function parseQueuedDate(value) {
+  if (!value) return null;
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value < 1e12 ? value * 1000 : value;
+  }
+  const str = String(value).trim();
+  if (!str) return null;
+  if (/^\d{10,13}$/.test(str)) {
+    const n = Number(str);
+    return n < 1e12 ? n * 1000 : n;
+  }
+  const t = Date.parse(str);
+  return Number.isNaN(t) ? null : t;
+}
+
+function getQueuedAgeDays(film) {
+  const t = parseQueuedDate(film?.dateAdded || film?.Date || film?.date || film?.addedAt);
+  if (!t) return null;
+  return Math.max(0, Math.floor((Date.now() - t) / 86400000));
+}
+
+function formatAgeFromDays(days) {
+  if (days == null) return null;
+  if (days < 30) return `${days}d ago`;
+  if (days < 365) {
+    const months = Math.floor(days / 30);
+    return `${months} mo ago`;
+  }
+  const years = Math.floor(days / 365);
+  const remMonths = Math.floor((days % 365) / 30);
+  if (years === 0) return `${Math.max(1, months)} mo ago`;
+  return remMonths > 0 ? `${years} yr ${remMonths} mo ago` : `${years} yr ago`;
+}
+
+const FALLBACK_RUNTIME_MINS = 110;
+
+function getFilmRuntimeMins(film) {
+  const n = parseInt(film?.runtime || film?.Runtime || film?.runtime_minutes, 10);
+  return Number.isFinite(n) && n > 0 ? n : FALLBACK_RUNTIME_MINS;
+}
 
 function isSameFilm(f1, f2) {
   if (!f1 || !f2) return false;
@@ -205,6 +249,12 @@ export default function WatchlistView({
         return year > 0 && year < 1980;
       });
     }
+    if (activeChips.includes('queued_2plus')) {
+      list = list.filter(film => {
+        const days = getQueuedAgeDays(film);
+        return days !== null && days >= 730;
+      });
+    }
     if (activeChips.includes('unlogged')) {
       list = list.filter(film => {
         const hasRating = parseFloat(film.rating) > 0;
@@ -281,6 +331,34 @@ export default function WatchlistView({
     };
   }, [watchlist, filteredFilms]);
 
+  // Queue triage stats over the filtered queue
+  const queueStats = useMemo(() => {
+    let totalMins = 0;
+    let quickCount = 0;
+    let oldestDays = null;
+    for (const film of filteredFilms) {
+      totalMins += getFilmRuntimeMins(film);
+      const rawRuntime = parseInt(film?.runtime || film?.Runtime || film?.runtime_minutes, 10);
+      if (Number.isFinite(rawRuntime) && rawRuntime > 0 && rawRuntime < 100) {
+        quickCount += 1;
+      }
+      const ageDays = getQueuedAgeDays(film);
+      if (ageDays !== null && (oldestDays === null || ageDays > oldestDays)) {
+        oldestDays = ageDays;
+      }
+    }
+    return {
+      totalHours: Math.round((totalMins / 60) * 10) / 10,
+      quickCount,
+      oldestLabel: oldestDays !== null ? formatAgeFromDays(oldestDays) : null
+    };
+  }, [filteredFilms]);
+
+  const hasQueueDates = useMemo(
+    () => watchlist.some((film) => getQueuedAgeDays(film) !== null),
+    [watchlist]
+  );
+
   const activeFilterCount = (selectedGenre !== 'ALL' ? 1 : 0) +
     (selectedDecade !== 'ALL' ? 1 : 0) +
     (searchQuery.trim() ? 1 : 0) +
@@ -331,17 +409,36 @@ export default function WatchlistView({
     return copy.slice(0, 3);
   };
 
-  const triggerDeal = (pool = roulettePool) => {
-    setDealtMovies(dealThreeFromPool(pool));
-    setPickedTonightKey(null);
+  const triggerDeal = (pool = roulettePool, autoPick = false) => {
+    const dealt = dealThreeFromPool(pool);
+    setDealtMovies(dealt);
+    setPickedTonightKey(autoPick && dealt.length > 0 ? getFilmKey(dealt[0]) : null);
     setRouletteDealKey((k) => k + 1);
   };
 
+  // Re-deal only when the eligible pool changes while the modal is open
+  const wasRouletteOpenRef = useRef(false);
   useEffect(() => {
     if (isRouletteOpen) {
+      if (!wasRouletteOpenRef.current) {
+        wasRouletteOpenRef.current = true;
+        return;
+      }
       triggerDeal(roulettePool);
+    } else {
+      wasRouletteOpenRef.current = false;
     }
   }, [isRouletteOpen, roulettePool]);
+
+  const handleRollAgain = (excludeMovie = null) => {
+    let pool = roulettePool;
+    if (excludeMovie) {
+      const excludeKey = getFilmKey(excludeMovie);
+      const narrower = pool.filter((m) => getFilmKey(m) !== excludeKey);
+      if (narrower.length > 0) pool = narrower;
+    }
+    triggerDeal(pool);
+  };
 
   const handleBroadenRouletteFilters = () => {
     setRouletteMood('ALL');
@@ -384,7 +481,7 @@ export default function WatchlistView({
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
           <button
             className="btn-secondary"
-            onClick={() => setIsRouletteOpen(true)}
+            onClick={() => { triggerDeal(roulettePool, true); setIsRouletteOpen(true); }}
             disabled={watchlist.length === 0}
             title="Deal 3 random films from your watchlist"
             style={{
@@ -458,12 +555,32 @@ export default function WatchlistView({
         </div>
 
         <div className="diary-stat-pill">
-          <div className="diary-stat-icon" style={{ background: 'rgba(168, 85, 247, 0.12)', color: '#a855f7' }}>
-            <Sparkles size={18} />
+          <div className="diary-stat-icon" style={{ background: 'rgba(251, 54, 64, 0.12)', color: 'var(--accent-ruby)' }}>
+            <Clock size={18} />
           </div>
           <div>
-            <div className="diary-stat-label">Queue Status</div>
-            <div className="diary-stat-value">{watchlist.length > 0 ? 'Ready to Watch' : 'Empty'}</div>
+            <div className="diary-stat-label">Hours to Clear</div>
+            <div className="diary-stat-value">{queueStats.totalHours}h</div>
+          </div>
+        </div>
+
+        <div className="diary-stat-pill">
+          <div className="diary-stat-icon" style={{ background: 'rgba(168, 85, 247, 0.12)', color: '#a855f7' }}>
+            <History size={18} />
+          </div>
+          <div>
+            <div className="diary-stat-label">Oldest Queued</div>
+            <div className="diary-stat-value">{queueStats.oldestLabel || '—'}</div>
+          </div>
+        </div>
+
+        <div className="diary-stat-pill">
+          <div className="diary-stat-icon" style={{ background: 'rgba(56, 189, 248, 0.12)', color: 'var(--accent-cyan)' }}>
+            <Timer size={18} />
+          </div>
+          <div>
+            <div className="diary-stat-label">Quick Watches</div>
+            <div className="diary-stat-value">{queueStats.quickCount} Films</div>
           </div>
         </div>
       </div>
@@ -587,6 +704,16 @@ export default function WatchlistView({
             </button>
           );
         })}
+        {hasQueueDates && (
+          <button
+            type="button"
+            className={`watchlist-chip ${activeChips.includes('queued_2plus') ? 'active' : ''}`}
+            onClick={() => toggleQuickChip('queued_2plus')}
+            aria-pressed={activeChips.includes('queued_2plus')}
+          >
+            Queued 2+ yrs
+          </button>
+        )}
       </div>
 
       {/* 4. Film Display */}
@@ -772,9 +899,9 @@ export default function WatchlistView({
             position: 'fixed',
             inset: 0,
             zIndex: 1000,
-            background: 'rgba(6, 8, 14, 0.78)',
-            backdropFilter: 'blur(12px)',
-            WebkitBackdropFilter: 'blur(12px)',
+            background: 'rgba(6, 8, 14, 0.72)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1058,7 +1185,7 @@ export default function WatchlistView({
 
               <button
                 type="button"
-                onClick={() => triggerDeal(roulettePool)}
+                onClick={() => handleRollAgain()}
                 disabled={roulettePool.length === 0}
                 style={{
                   padding: '9px 18px',
@@ -1076,7 +1203,7 @@ export default function WatchlistView({
                 }}
               >
                 <Dice5 size={15} />
-                <span>Re-Deal 3</span>
+                <span>Roll Again</span>
               </button>
             </div>
           </div>

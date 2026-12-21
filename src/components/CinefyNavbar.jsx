@@ -30,12 +30,14 @@ export default function CinefyNavbar({
   onLoadDemoProfile,
   onClearLocalData,
   onExportBackup,
+  onExportLetterboxd,
   libraryMode = 'demo',
   onSelectMovie,
   totalFilms = 0,
   watchlistCount = 0,
   user = null,
   isSyncing = false,
+  lastSyncedAt = null,
   isAuthConfigured = false,
   onSignInEmail,
   onSignInGoogle,
@@ -72,6 +74,8 @@ export default function CinefyNavbar({
   const searchInputRef = useRef(null);
   const searchModalRef = useRef(null);
   const profileDropdownRef = useRef(null);
+  const profileMenuRef = useRef(null);
+  const mobileProfileRef = useRef(null);
 
   const openSearchModal = () => {
     setIsSearchOpen(true);
@@ -122,7 +126,11 @@ export default function CinefyNavbar({
   // Click outside listener
   useEffect(() => {
     function handleClickOutside(e) {
-      if (profileDropdownRef.current && !profileDropdownRef.current.contains(e.target)) {
+      const inProfileTrigger =
+        (profileDropdownRef.current && profileDropdownRef.current.contains(e.target)) ||
+        (mobileProfileRef.current && mobileProfileRef.current.contains(e.target));
+      const inProfileMenu = profileMenuRef.current && profileMenuRef.current.contains(e.target);
+      if (!inProfileTrigger && !inProfileMenu) {
         setIsProfileOpen(false);
       }
       if (isSearchOpen && searchModalRef.current && !searchModalRef.current.contains(e.target)) {
@@ -141,106 +149,8 @@ export default function CinefyNavbar({
     { id: 'analytics', label: 'Analytics', icon: BarChart2 },
     { id: 'rewind', label: 'Rewind', icon: Sparkles }
   ];
-
-  return (
-    <>
-      <aside className="cf-rail" aria-label="Primary Navigation">
-        {/* Top: Cinefy Logo + Search Trigger */}
-        <div className="cf-rail-top">
-          <button
-            type="button"
-            className="cf-brand-group"
-            onClick={() => setTab('home')}
-            title="Cinefy Home"
-          >
-            <div className="cf-logo-mark">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M12 2L2 7L12 12L22 7L12 2Z" fill="url(#cf-grad-1)" />
-                <path d="M2 17L12 22L22 17" stroke="url(#cf-grad-2)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M2 12L12 17L22 12" stroke="url(#cf-grad-1)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-                <defs>
-                  <linearGradient id="cf-grad-1" x1="2" y1="2" x2="22" y2="17" gradientUnits="userSpaceOnUse">
-                    <stop stopColor="#FB3640" />
-                    <stop offset="1" stopColor="#ff525b" />
-                  </linearGradient>
-                  <linearGradient id="cf-grad-2" x1="2" y1="12" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-                    <stop stopColor="#FB3640" />
-                    <stop offset="1" stopColor="#b91c1c" />
-                  </linearGradient>
-                </defs>
-              </svg>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            className="cf-rail-log-btn"
-            onClick={() => onOpenQuickLog(null)}
-            title="Log Film"
-            aria-label="Log Film"
-          >
-            <Plus size={18} strokeWidth={2.8} />
-            <span className="cf-rail-log-label">Log</span>
-          </button>
-
-          <button
-            type="button"
-            className={`cf-rail-item cf-rail-search-btn ${isSearchOpen ? 'active' : ''}`}
-            onClick={openSearchModal}
-            title="Search Films (⌘K)"
-            aria-label="Search Films (⌘K)"
-          >
-            <Search size={19} strokeWidth={2} />
-            <span className="cf-rail-label">⌘K</span>
-          </button>
-        </div>
-
-        {/* Middle: Vertical Icon + Label Nav Items */}
-        <nav className="cf-rail-nav">
-          {navLinks.map((link) => {
-            const isActive = currentTab === link.id;
-            const Icon = link.icon;
-
-            return (
-              <button
-                key={link.id}
-                type="button"
-                className={`cf-rail-item ${isActive ? 'active' : ''}`}
-                onClick={() => setTab(link.id)}
-                aria-label={link.label}
-                title={link.label}
-              >
-                {isActive && (
-                  <motion.div
-                    layoutId="cf-rail-active-pill"
-                    className="cf-rail-active-bg"
-                    transition={{ type: 'spring', stiffness: 500, damping: 35 }}
-                  />
-                )}
-                <Icon size={19} strokeWidth={isActive ? 2.3 : 1.75} className="cf-rail-icon" />
-                <span className="cf-rail-label">{link.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Bottom: User Avatar */}
-        <div className="cf-rail-bottom">
-          <div className="cf-profile-item" ref={profileDropdownRef}>
-            <button
-              type="button"
-              className={`cf-profile-btn ${isProfileOpen ? 'active' : ''}`}
-              onClick={() => setIsProfileOpen(!isProfileOpen)}
-              title={user ? (user.user_metadata?.full_name || user.email || 'User Profile') : (libraryMode === 'demo' ? 'Demo Profile' : 'Guest Curator')}
-              aria-label="User Profile"
-            >
-              <div className="cf-avatar">
-                <span>{user?.email ? user.email[0].toUpperCase() : (libraryMode === 'demo' ? 'D' : 'G')}</span>
-              </div>
-            </button>
-
-            {isProfileOpen && (
-              <div className="cf-profile-menu">
+  const profileMenu = isProfileOpen && (
+              <div className="cf-profile-menu" ref={profileMenuRef}>
                 <div className="cf-profile-header">
                   <div style={{ fontWeight: '800', fontSize: '14px', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {user?.user_metadata?.full_name || user?.email || (libraryMode === 'demo' ? 'Demo Profile' : 'Guest Curator')}
@@ -249,7 +159,7 @@ export default function CinefyNavbar({
                     {user ? (
                       <>
                         <Cloud size={11} style={{ color: '#4ade80' }} />
-                        <span>{isSyncing ? 'Syncing library...' : 'Cloud Sync Active'}</span>
+                        <span>{isSyncing ? 'Syncing…' : (lastSyncedAt ? `Synced · ${lastSyncedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Synced')}</span>
                       </>
                     ) : (
                       <span>{libraryMode === 'demo' ? 'Demo Profile' : 'Not signed in (Local storage)'}</span>
@@ -281,7 +191,7 @@ export default function CinefyNavbar({
                       border: `1px solid ${user ? 'rgba(74, 222, 128, 0.28)' : 'rgba(255, 255, 255, 0.12)'}`
                     }}
                   >
-                    {user ? 'Cloud Synced' : 'Local Only'}
+                    {user ? (isSyncing ? 'Syncing…' : 'Synced') : 'Local only'}
                   </span>
                 </div>
                 <div style={{ padding: '0 8px 6px', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--text-muted)' }}>
@@ -448,6 +358,12 @@ export default function CinefyNavbar({
                   <Upload size={14} style={{ color: 'var(--accent-ruby)' }} />
                   <span>Import Letterboxd Data</span>
                 </button>
+                {onExportLetterboxd && (
+                  <button className="cf-menu-btn" onClick={() => { onExportLetterboxd(); setIsProfileOpen(false); }}>
+                    <Download size={14} style={{ color: '#38bdf8' }} />
+                    <span>Export Letterboxd CSV</span>
+                  </button>
+                )}
                 {onExportBackup && (
                   <button className="cf-menu-btn" onClick={() => { onExportBackup(); setIsProfileOpen(false); }}>
                     <Download size={14} style={{ color: '#4ade80' }} />
@@ -504,10 +420,151 @@ export default function CinefyNavbar({
                   </>
                 )}
               </div>
-            )}
+            );
+
+
+  return (
+    <>
+      <aside className="cf-rail" aria-label="Primary Navigation">
+        {/* Top: Cinefy Logo + Search Trigger */}
+        <div className="cf-rail-top">
+          <button
+            type="button"
+            className="cf-brand-group"
+            onClick={() => setTab('home')}
+            title="Cinefy Home"
+          >
+            <div className="cf-logo-mark">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 2L2 7L12 12L22 7L12 2Z" fill="url(#cf-grad-1)" />
+                <path d="M2 17L12 22L22 17" stroke="url(#cf-grad-2)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M2 12L12 17L22 12" stroke="url(#cf-grad-1)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                <defs>
+                  <linearGradient id="cf-grad-1" x1="2" y1="2" x2="22" y2="17" gradientUnits="userSpaceOnUse">
+                    <stop stopColor="#FB3640" />
+                    <stop offset="1" stopColor="#ff525b" />
+                  </linearGradient>
+                  <linearGradient id="cf-grad-2" x1="2" y1="12" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+                    <stop stopColor="#FB3640" />
+                    <stop offset="1" stopColor="#b91c1c" />
+                  </linearGradient>
+                </defs>
+              </svg>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="cf-rail-log-btn"
+            onClick={() => onOpenQuickLog(null)}
+            title="Log Film"
+            aria-label="Log Film"
+          >
+            <Plus size={18} strokeWidth={2.8} />
+            <span className="cf-rail-log-label">Log</span>
+          </button>
+
+          <button
+            type="button"
+            className={`cf-rail-item cf-rail-search-btn ${isSearchOpen ? 'active' : ''}`}
+            onClick={openSearchModal}
+            title="Search Films (⌘K)"
+            aria-label="Search Films (⌘K)"
+          >
+            <Search size={19} strokeWidth={2} />
+            <span className="cf-rail-label">⌘K</span>
+          </button>
+        </div>
+
+        {/* Middle: Vertical Icon + Label Nav Items */}
+        <nav className="cf-rail-nav">
+          {navLinks.map((link) => {
+            const isActive = currentTab === link.id;
+            const Icon = link.icon;
+
+            return (
+              <button
+                key={link.id}
+                type="button"
+                className={`cf-rail-item ${isActive ? 'active' : ''}`}
+                onClick={() => setTab(link.id)}
+                aria-label={link.label}
+                title={link.label}
+              >
+                {isActive && (
+                  <motion.div
+                    layoutId="cf-rail-active-pill"
+                    className="cf-rail-active-bg"
+                    transition={{ type: 'spring', stiffness: 500, damping: 35 }}
+                  />
+                )}
+                <Icon size={19} strokeWidth={isActive ? 2.3 : 1.75} className="cf-rail-icon" />
+                <span className="cf-rail-label">{link.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Bottom: User Avatar */}
+        <div className="cf-rail-bottom">
+          <div className="cf-profile-item" ref={profileDropdownRef}>
+            <button
+              type="button"
+              className={`cf-profile-btn ${isProfileOpen ? 'active' : ''}`}
+              onClick={() => setIsProfileOpen(!isProfileOpen)}
+              title={user ? (user.user_metadata?.full_name || user.email || 'User Profile') : (libraryMode === 'demo' ? 'Demo Profile' : 'Guest Curator')}
+              aria-label="User Profile"
+            >
+              <div className="cf-avatar">
+                <span>{user?.email ? user.email[0].toUpperCase() : (libraryMode === 'demo' ? 'D' : 'G')}</span>
+              </div>
+            </button>
+
           </div>
         </div>
       </aside>
+
+      {/* Mobile Bottom Tab Bar (≤768px) */}
+      <nav className="cf-mobile-tabs" aria-label="Mobile Navigation">
+        {navLinks.map((link) => {
+          const isActive = currentTab === link.id;
+          const Icon = link.icon;
+          return (
+            <button
+              key={link.id}
+              type="button"
+              className={`cf-mobile-tab ${isActive ? 'active' : ''}`}
+              onClick={() => setTab(link.id)}
+              aria-label={link.label}
+            >
+              <Icon size={19} strokeWidth={isActive ? 2.3 : 1.75} />
+              <span>{link.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className="cf-mobile-tab cf-mobile-tab-log"
+          onClick={() => onOpenQuickLog(null)}
+          aria-label="Log Film"
+          title="Log Film"
+        >
+          <Plus size={20} strokeWidth={2.8} />
+        </button>
+        <div className="cf-mobile-tab-profile" ref={mobileProfileRef}>
+          <button
+            type="button"
+            className={`cf-mobile-tab cf-mobile-tab-avatar ${isProfileOpen ? 'active' : ''}`}
+            onClick={() => setIsProfileOpen(!isProfileOpen)}
+            aria-label="User Profile"
+          >
+            <div className="cf-avatar cf-avatar-sm">
+              <span>{user?.email ? user.email[0].toUpperCase() : (libraryMode === 'demo' ? 'D' : 'G')}</span>
+            </div>
+          </button>
+        </div>
+      </nav>
+      {profileMenu}
 
       {/* Cmd+K Global Search Modal */}
       {isSearchOpen && (

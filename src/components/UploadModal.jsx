@@ -1,8 +1,9 @@
 // src/components/UploadModal.jsx
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Upload, CheckCircle2, FileSpreadsheet, Film, Bookmark, Info } from 'lucide-react';
 import { processLetterboxdFiles } from '../services/csvParser';
+import { COLLECTION_KEYS, loadCollection } from '../utils/storage';
 
 export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateDiary }) {
   const [dragActive, setDragActive] = useState(false);
@@ -10,6 +11,46 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
   const [progress, setProgress] = useState(0);
   const [statusMsg, setStatusMsg] = useState('');
   const [importedSummary, setImportedSummary] = useState(null);
+
+  const [importMode, setImportMode] = useState('replace'); // 'merge' | 'replace'
+  const [hasExistingLibrary, setHasExistingLibrary] = useState(false);
+  const existingLibraryRef = useRef({ diary: [], watchedOnly: [], watchlist: [] });
+
+  // Load the existing library (IndexedDB first, localStorage fallback) to enable merge mode
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let active = true;
+    setImportMode('replace');
+    setHasExistingLibrary(false);
+    existingLibraryRef.current = { diary: [], watchedOnly: [], watchlist: [] };
+    (async () => {
+      const [diaryRaw, catalogRaw, watchlistRaw] = await Promise.all([
+        loadCollection('cinefy_idb_diary', COLLECTION_KEYS.diary),
+        loadCollection('cinefy_idb_watched_catalog', COLLECTION_KEYS.watchedCatalog),
+        loadCollection('cinefy_idb_watchlist', COLLECTION_KEYS.watchlist)
+      ]);
+      if (!active) return;
+      const parse = (raw) => {
+        if (!raw) return [];
+        try {
+          const p = JSON.parse(raw);
+          return Array.isArray(p) ? p : [];
+        } catch {
+          return [];
+        }
+      };
+      const existing = {
+        diary: parse(diaryRaw).filter((e) => e?.name && e.name.trim().toLowerCase() !== 'untitled'),
+        watchedOnly: parse(catalogRaw).filter((e) => e?.name && e.name.trim().toLowerCase() !== 'untitled'),
+        watchlist: parse(watchlistRaw).filter((e) => e?.name && e.name.trim().toLowerCase() !== 'untitled')
+      };
+      existingLibraryRef.current = existing;
+      const hasAny = existing.diary.length > 0 || existing.watchedOnly.length > 0 || existing.watchlist.length > 0;
+      setHasExistingLibrary(hasAny);
+      if (hasAny) setImportMode('merge');
+    })();
+    return () => { active = false; };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -20,15 +61,45 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
     setImportedSummary(null);
 
     try {
-      const { diary, watchlist, profile, stats } = await processLetterboxdFiles(files, (pct) => {
+      const merging = importMode === 'merge' && hasExistingLibrary;
+      const existing = merging ? existingLibraryRef.current : null;
+      const { diary, watchedOnly, watchlist, profile, stats } = await processLetterboxdFiles(files, (pct) => {
         setProgress(pct);
-      });
+      }, existing);
+
+      if (merging) {
+        const mergedDiary = [...existing.diary, ...diary];
+        const mergedWatched = [...existing.watchedOnly, ...(watchedOnly || [])];
+        const mergedWatchlist = [...existing.watchlist, ...watchlist];
+        const hasNew = mergedDiary.length > existing.diary.length ||
+          mergedWatched.length > existing.watchedOnly.length ||
+          mergedWatchlist.length > existing.watchlist.length ||
+          Boolean(profile);
+        if (hasNew) {
+          onDataLoaded(mergedDiary, mergedWatchlist, profile, mergedWatched);
+          setImportedSummary({
+            mode: 'merge',
+            added: stats?.addedCounts || null,
+            totalDiary: mergedDiary.length,
+            totalWatched: mergedWatched.length,
+            totalWatchlist: mergedWatchlist.length,
+            hasProfile: Boolean(profile)
+          });
+          setStatusMsg('Merge complete.');
+          setTimeout(() => setIsProcessing(false), 600);
+        } else {
+          setStatusMsg('Nothing new to import — all entries already exist in your library.');
+          setIsProcessing(false);
+        }
+        return;
+      }
 
       if (diary.length > 0 || watchlist.length > 0 || profile) {
-        onDataLoaded(diary, watchlist, profile);
+        onDataLoaded(diary, watchlist, profile, watchedOnly || []);
         setImportedSummary({
+          mode: 'replace',
           diaryCount: stats?.diaryCount ?? diary.length,
-          historicalWatchedCount: stats?.historicalWatchedCount ?? 0,
+          historicalWatchedCount: stats?.historicalWatchedCount ?? (watchedOnly?.length || 0),
           watchlistCount: stats?.watchlistCount ?? watchlist.length,
           likedCount: stats?.likedCount ?? 0,
           hasProfile: Boolean(profile)
@@ -108,6 +179,46 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
           ))}
         </div>
 
+        {/* Import Mode Toggle */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '14px', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)' }}>Import mode</span>
+          <div style={{ display: 'inline-flex', background: '#101622', border: '1px solid var(--border-subtle)', borderRadius: '8px', padding: '3px', gap: '2px' }}>
+            {[
+              { id: 'merge', label: 'Merge new entries only' },
+              { id: 'replace', label: 'Replace all' }
+            ].map((opt) => {
+              const disabled = opt.id === 'merge' && !hasExistingLibrary;
+              const active = importMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => setImportMode(opt.id)}
+                  style={{
+                    background: active ? 'var(--accent-ruby)' : 'transparent',
+                    color: active ? '#ffffff' : (disabled ? 'var(--text-muted)' : 'var(--text-secondary)'),
+                    border: 'none',
+                    borderRadius: '6px',
+                    padding: '6px 12px',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: disabled ? 'not-allowed' : 'pointer',
+                    opacity: disabled ? 0.55 : 1
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        {importMode === 'merge' && !hasExistingLibrary && (
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '-8px', marginBottom: '12px' }}>
+            No existing library detected — merge behaves like replace.
+          </div>
+        )}
+
         {/* Drag & Drop Area */}
         <div
           style={{
@@ -183,15 +294,34 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
           }}>
             <CheckCircle2 size={18} style={{ color: '#10b981', flexShrink: 0, marginTop: '2px' }} />
             <div style={{ fontSize: '12.5px', color: '#ffffff', lineHeight: 1.5 }}>
-              <div style={{ fontWeight: 700, marginBottom: '4px' }}>Import Complete</div>
+              <div style={{ fontWeight: 700, marginBottom: '4px' }}>
+                {importedSummary.mode === 'merge' ? 'Merge Complete' : 'Import Complete'}
+              </div>
+              {importedSummary.mode === 'merge' && importedSummary.added && (
+                <div style={{ fontSize: '12.5px', color: '#a7f3d0', fontWeight: 700, marginBottom: '6px' }}>
+                  +{importedSummary.added.diary || 0} new diary logs
+                  {importedSummary.added.watched ? `, +${importedSummary.added.watched} new watched` : ''}
+                  {importedSummary.added.watchlist ? `, +${importedSummary.added.watchlist} watchlist added` : ''}
+                </div>
+              )}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 14px', color: '#cbd5e1' }}>
-                <span>Diary + Reviews: <b style={{ color: '#fff' }}>{importedSummary.diaryCount}</b></span>
-                {importedSummary.historicalWatchedCount > 0 && (
-                  <span>Historical Watched: <b style={{ color: '#fff' }}>{importedSummary.historicalWatchedCount}</b></span>
-                )}
-                <span>Watchlist: <b style={{ color: '#fff' }}>{importedSummary.watchlistCount}</b></span>
-                {importedSummary.likedCount > 0 && (
-                  <span>Liked Films: <b style={{ color: '#fff' }}>{importedSummary.likedCount}</b></span>
+                {importedSummary.mode === 'merge' ? (
+                  <>
+                    <span>Diary total: <b style={{ color: '#fff' }}>{importedSummary.totalDiary}</b></span>
+                    <span>Watched catalog: <b style={{ color: '#fff' }}>{importedSummary.totalWatched}</b></span>
+                    <span>Watchlist total: <b style={{ color: '#fff' }}>{importedSummary.totalWatchlist}</b></span>
+                  </>
+                ) : (
+                  <>
+                    <span>Diary + Reviews: <b style={{ color: '#fff' }}>{importedSummary.diaryCount}</b></span>
+                    {importedSummary.historicalWatchedCount > 0 && (
+                      <span>Historical Watched: <b style={{ color: '#fff' }}>{importedSummary.historicalWatchedCount}</b></span>
+                    )}
+                    <span>Watchlist: <b style={{ color: '#fff' }}>{importedSummary.watchlistCount}</b></span>
+                    {importedSummary.likedCount > 0 && (
+                      <span>Liked Films: <b style={{ color: '#fff' }}>{importedSummary.likedCount}</b></span>
+                    )}
+                  </>
                 )}
                 {importedSummary.hasProfile && (
                   <span>Profile: <b style={{ color: '#10b981' }}>Imported</b></span>

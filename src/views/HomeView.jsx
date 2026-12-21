@@ -515,7 +515,16 @@ export default function HomeView({
       }
     });
     const sortedGenres = Object.keys(genreCounts).sort((a, b) => genreCounts[b] - genreCounts[a]);
+    const topGenreKey = sortedGenres[0] || null;
     const topGenre = sortedGenres.slice(0, 2).join(' & ') || 'Cinema & Drama';
+
+    // Count only this month's films matching the top genre
+    const topGenreMonthCount = topGenreKey
+      ? thisMonthFilms.filter(f => {
+          const g = (f.genre || f.Genre || '').toLowerCase();
+          return g.split(',').map(s => s.trim().toLowerCase()).includes(topGenreKey.toLowerCase());
+        }).length
+      : 0;
 
     return {
       monthName: paceMonthLabel,
@@ -524,7 +533,8 @@ export default function HomeView({
       thisMonthCount: thisMonthFilms.length,
       avgRating,
       ratedCount: ratedFilms.length,
-      topGenre
+      topGenre,
+      topGenreMonthCount
     };
   }, [diary]);
 
@@ -809,7 +819,7 @@ export default function HomeView({
               <Star size={20} fill="currentColor" />
             </div>
             <div className="taste-ribbon-info">
-              <div className="taste-ribbon-label">All-Time Avg</div>
+              <div className="taste-ribbon-label">Diary Avg</div>
               <div className="taste-ribbon-val" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <span>{monthlyMetrics.avgRating ? `${monthlyMetrics.avgRating}★` : 'Unrated'}</span>
                 {monthlyMetrics.ratedCount > 0 && (
@@ -838,7 +848,7 @@ export default function HomeView({
               <div className="taste-ribbon-val" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <span>{monthlyMetrics.topGenre}</span>
                 <span style={{ fontSize: '11px', fontWeight: 600, padding: '2px 7px', borderRadius: '999px', background: 'rgba(255, 255, 255, 0.08)', color: 'var(--text-secondary)' }}>
-                  {monthlyMetrics.thisMonthCount} this month
+                  {monthlyMetrics.topGenreMonthCount} this month
                 </span>
               </div>
             </div>
