@@ -1,34 +1,10 @@
 // src/services/tmdb.js
 import { TMDB_API_KEY, TMDB_BASE_URL, TMDB_IMAGE_BASE, TMDB_BACKDROP_BASE } from '../config';
+import { requestTmdbJson, isTmdbAbortError, TmdbError } from './tmdbRequest';
+export { TmdbError };
 
 const CACHE_KEY = 'cinefy_tmdb_cache_v3';
-const personFilmographyCache = new Map();
-const richMovieCache = new Map();
-const inFlightMetadata = new Map();
-
-const MAX_CONCURRENT_TMDB = 4;
-let activeTmdbRequests = 0;
-const tmdbQueue = [];
-
-function enqueueTmdbFetch(url) {
-  return new Promise((resolve, reject) => {
-    const run = () => {
-      activeTmdbRequests++;
-      fetch(url)
-        .then(resolve, reject)
-        .finally(() => {
-          activeTmdbRequests--;
-          const next = tmdbQueue.shift();
-          if (next) next();
-        });
-    };
-    if (activeTmdbRequests < MAX_CONCURRENT_TMDB) {
-      run();
-    } else {
-      tmdbQueue.push(run);
-    }
-  });
-}
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 const GENRE_ID_MAP = {
   'Action': 28,
@@ -62,7 +38,10 @@ function initCacheMap() {
     const raw = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
     if (raw && typeof raw === 'object') {
       for (const [k, v] of Object.entries(raw)) {
-        cacheMap.set(k, v);
+        const entry = v && typeof v === 'object' && 'value' in v && 'expiresAt' in v
+          ? v
+          : { value: v, expiresAt: 0 };
+        if (entry.expiresAt > Date.now()) cacheMap.set(k, entry);
       }
     }
   } catch {
@@ -75,10 +54,16 @@ const cacheProxy = new Proxy(
   {},
   {
     get(_, prop) {
-      return initCacheMap().get(prop);
+      const entry = initCacheMap().get(prop);
+      if (!entry) return undefined;
+      if (entry.expiresAt <= Date.now()) {
+        initCacheMap().delete(prop);
+        return undefined;
+      }
+      return entry.value;
     },
     set(_, prop, value) {
-      initCacheMap().set(prop, value);
+      initCacheMap().set(prop, { value, expiresAt: Date.now() + CACHE_TTL_MS });
       return true;
     }
   }
@@ -108,19 +93,13 @@ export function sanitizeTitle(title) {
     .trim();
 }
 
-export async function searchTMDbMovies(query) {
+export async function searchTMDbMovies(query, { signal } = {}) {
   const cleanQuery = sanitizeTitle(query);
   if (!cleanQuery || !TMDB_API_KEY) return [];
 
-  const cacheKey = `search_${cleanQuery.toLowerCase()}`;
-  const cache = getCache();
-  if (cache[cacheKey]) return cache[cacheKey];
-
   try {
     const url = `${TMDB_BASE_URL}/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(cleanQuery)}&include_adult=false`;
-    const res = await fetch(url);
-    if (!res.ok) return [];
-    const data = await res.json();
+    const data = await requestTmdbJson(url, { signal, ttlMs: 5 * 60 * 1000 });
     
     const results = (data.results || []).slice(0, 8).map(m => ({
       id: m.id,
@@ -134,10 +113,9 @@ export async function searchTMDbMovies(query) {
       backdropUrl: m.backdrop_path ? `${TMDB_BACKDROP_BASE}${m.backdrop_path}` : null
     }));
 
-    cache[cacheKey] = results;
-    setCache(cache);
     return results;
   } catch (err) {
+    if (isTmdbAbortError(err)) throw err;
     console.error('TMDb Search Error:', err);
     return [];
   }
@@ -147,14 +125,14 @@ export function getCachedPosterUrl(name, year) {
   const sanitized = sanitizeTitle(name);
   if (!sanitized) return null;
   const cacheKey = `dossier_meta_${sanitized.toLowerCase()}_${year || ''}`;
-  return initCacheMap().get(cacheKey)?.poster || null;
+  return cacheProxy[cacheKey]?.poster || null;
 }
 
 export function getCachedMovieMetadata(name, year) {
   const sanitized = sanitizeTitle(name);
   if (!sanitized) return null;
   const cacheKey = `dossier_meta_${sanitized.toLowerCase()}_${year || ''}`;
-  return initCacheMap().get(cacheKey) || null;
+  return cacheProxy[cacheKey] || null;
 }
 
 // Normalize TMDb production_countries / spoken_languages payloads into canonical codes.
@@ -191,7 +169,7 @@ function mapDirectorCredits(crew) {
 
 export const META_VERSION = 2;
 
-export async function fetchMovieMetadataByName(name, year) {
+export async function fetchMovieMetadataByName(name, year, { signal } = {}) {
   const sanitized = sanitizeTitle(name);
   if (!sanitized || !TMDB_API_KEY) {
     return { director: '', directors: [], directorCredits: [], genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [], productionCountries: [], originCountries: [], originCountry: '', originalLanguage: '', spokenLanguages: [], metaVersion: META_VERSION };
@@ -202,26 +180,18 @@ export async function fetchMovieMetadataByName(name, year) {
   const cache = getCache();
   if (cache[cacheKey] && (cache[cacheKey].metaVersion || 0) >= META_VERSION) return cache[cacheKey];
 
-  if (inFlightMetadata.has(cacheKey)) {
-    return inFlightMetadata.get(cacheKey);
-  }
+  try {
+    let url = `${TMDB_BASE_URL}/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(sanitized)}`;
+    if (year) url += `&year=${year}`;
 
-  const promise = (async () => {
-    try {
-      let url = `${TMDB_BASE_URL}/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(sanitized)}`;
-      if (year) url += `&year=${year}`;
-      
-      const res = await enqueueTmdbFetch(url);
-      if (!res.ok) throw new Error('Search failed');
-      const data = await res.json();
-      const firstMatch = (data.results || [])[0];
-      if (!firstMatch) {
-        return { director: '', directors: [], directorCredits: [], genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [], productionCountries: [], originCountry: '', originalLanguage: '', spokenLanguages: [] };
-      }
+    const data = await requestTmdbJson(url, { signal, ttlMs: 5 * 60 * 1000 });
+    const firstMatch = (data.results || [])[0];
+    if (!firstMatch) {
+      return { director: '', directors: [], directorCredits: [], genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [], productionCountries: [], originCountry: '', originalLanguage: '', spokenLanguages: [] };
+    }
 
-      const detailUrl = `${TMDB_BASE_URL}/movie/${firstMatch.id}?api_key=${TMDB_API_KEY}&append_to_response=credits`;
-      const detailRes = await enqueueTmdbFetch(detailUrl);
-      const detailData = await detailRes.json();
+    const detailUrl = `${TMDB_BASE_URL}/movie/${firstMatch.id}?api_key=${TMDB_API_KEY}&append_to_response=credits`;
+    const detailData = await requestTmdbJson(detailUrl, { signal, ttlMs: CACHE_TTL_MS });
 
       const crew = detailData.credits?.crew || [];
       const directorCredits = mapDirectorCredits(crew);
@@ -269,22 +239,17 @@ export async function fetchMovieMetadataByName(name, year) {
         metaVersion: META_VERSION
       };
 
-      cache[cacheKey] = result;
-      setCache(cache);
-      return result;
-    } catch (err) {
-      console.warn('TMDb metadata fetch failed:', err);
-      return { director: '', directors: [], directorCredits: [], genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [], productionCountries: [], originCountry: '', originalLanguage: '', spokenLanguages: [] };
-    } finally {
-      inFlightMetadata.delete(cacheKey);
-    }
-  })();
-
-  inFlightMetadata.set(cacheKey, promise);
-  return promise;
+    cache[cacheKey] = result;
+    setCache(cache);
+    return result;
+  } catch (err) {
+    if (isTmdbAbortError(err)) throw err;
+    console.warn('TMDb metadata fetch failed:', err);
+    return { director: '', directors: [], directorCredits: [], genre: 'Cinema', genres: ['Cinema'], overview: '', poster: null, backdrop: null, runtime: 110, tagline: '', voteAverage: 0, voteCount: 0, cast: [], productionCountries: [], originCountry: '', originalLanguage: '', spokenLanguages: [] };
+  }
 }
 
-export async function fetchMovieDetailsById(tmdbId) {
+export async function fetchMovieDetailsById(tmdbId, { signal } = {}) {
   if (!tmdbId || !TMDB_API_KEY) return null;
   const cacheKey = `dossier_id_${tmdbId}`;
   const cache = getCache();
@@ -292,9 +257,7 @@ export async function fetchMovieDetailsById(tmdbId) {
 
   try {
     const detailUrl = `${TMDB_BASE_URL}/movie/${tmdbId}?api_key=${TMDB_API_KEY}&append_to_response=credits`;
-    const res = await fetch(detailUrl);
-    if (!res.ok) return null;
-    const detailData = await res.json();
+    const detailData = await requestTmdbJson(detailUrl, { signal, ttlMs: CACHE_TTL_MS });
 
     const crew = detailData.credits?.crew || [];
     const directorCredits = mapDirectorCredits(crew);
@@ -341,6 +304,7 @@ export async function fetchMovieDetailsById(tmdbId) {
     setCache(cache);
     return result;
   } catch (err) {
+    if (isTmdbAbortError(err)) throw err;
     console.error('TMDb ID fetch error:', err);
     return null;
   }
@@ -390,12 +354,17 @@ export function getSavedWatchRegion(supportedCodes = null) {
   return 'ID';
 }
 
-export async function fetchWatchProviderRegions() {
+export async function fetchWatchProviderRegions({ signal } = {}) {
   try {
     const cachedRaw = localStorage.getItem(REGIONS_CACHE_KEY);
     if (cachedRaw) {
       const parsed = JSON.parse(cachedRaw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      const cached = Array.isArray(parsed)
+        ? { regions: parsed, expiresAt: 0 }
+        : parsed;
+      if (Array.isArray(cached?.regions) && cached.regions.length > 0 && cached.expiresAt > Date.now()) {
+        return cached.regions;
+      }
     }
   } catch {
     // ignore
@@ -404,22 +373,27 @@ export async function fetchWatchProviderRegions() {
   if (!TMDB_API_KEY) return FALLBACK_WATCH_REGIONS;
 
   try {
-    const res = await fetch(`${TMDB_BASE_URL}/watch/providers/regions?api_key=${TMDB_API_KEY}`);
-    if (!res.ok) return FALLBACK_WATCH_REGIONS;
-    const data = await res.json();
+    const data = await requestTmdbJson(
+      `${TMDB_BASE_URL}/watch/providers/regions?api_key=${TMDB_API_KEY}`,
+      { signal, ttlMs: CACHE_TTL_MS }
+    );
     const list = (data.results || [])
       .filter((r) => r?.iso_3166_1 && r?.english_name)
       .map((r) => ({ iso_3166_1: normalizeWatchRegion(r.iso_3166_1), english_name: r.english_name }))
       .sort((a, b) => a.english_name.localeCompare(b.english_name));
     if (list.length > 0) {
       try {
-        localStorage.setItem(REGIONS_CACHE_KEY, JSON.stringify(list));
+        localStorage.setItem(REGIONS_CACHE_KEY, JSON.stringify({
+          regions: list,
+          expiresAt: Date.now() + CACHE_TTL_MS
+        }));
       } catch {
         // ignore quota errors
       }
       return list;
     }
-  } catch {
+  } catch (err) {
+    if (isTmdbAbortError(err)) throw err;
     // offline or error
   }
   return FALLBACK_WATCH_REGIONS;
@@ -427,18 +401,14 @@ export async function fetchWatchProviderRegions() {
 
 export async function fetchRichMovieDetails(
   tmdbId,
-  region = getSavedWatchRegion()
+  region = getSavedWatchRegion(),
+  { signal } = {}
 ) {
   if (!tmdbId || !TMDB_API_KEY) return null;
   const normalizedRegion = normalizeWatchRegion(region) || 'ID';
-  const cacheKey = `${tmdbId}_${normalizedRegion}`;
-  if (richMovieCache.has(cacheKey)) return richMovieCache.get(cacheKey);
-
   try {
     const url = `${TMDB_BASE_URL}/movie/${tmdbId}?api_key=${TMDB_API_KEY}&append_to_response=credits,videos,watch/providers`;
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const data = await res.json();
+    const data = await requestTmdbJson(url, { signal, ttlMs: CACHE_TTL_MS });
 
     const crew = data.credits?.crew || [];
     const directorCredits = mapDirectorCredits(crew);
@@ -499,15 +469,15 @@ export async function fetchRichMovieDetails(
       watchProviders
     };
 
-    richMovieCache.set(cacheKey, result);
     return result;
   } catch (err) {
+    if (isTmdbAbortError(err)) throw err;
     console.error('fetchRichMovieDetails error:', err);
     return null;
   }
 }
 
-export async function fetchDiscoverByGenreIds(genreIds, voteCountGte = 500, page = 1) {
+export async function fetchDiscoverByGenreIds(genreIds, voteCountGte = 500, page = 1, { signal } = {}) {
   if (!TMDB_API_KEY || !genreIds) return [];
   const cacheKey = `discover_genres_${genreIds}_vc${voteCountGte}_p${page}`;
   const cache = getCache();
@@ -515,9 +485,7 @@ export async function fetchDiscoverByGenreIds(genreIds, voteCountGte = 500, page
 
   try {
     const url = `${TMDB_BASE_URL}/discover/movie?api_key=${TMDB_API_KEY}&with_genres=${genreIds}&sort_by=popularity.desc&vote_count.gte=${voteCountGte}&page=${page}`;
-    const res = await fetch(url);
-    if (!res.ok) return [];
-    const data = await res.json();
+    const data = await requestTmdbJson(url, { signal, ttlMs: 5 * 60 * 1000 });
 
     const results = (data.results || []).slice(0, 20).map(m => ({
       id: m.id,
@@ -541,16 +509,98 @@ export async function fetchDiscoverByGenreIds(genreIds, voteCountGte = 500, page
     setCache(cache);
     return results;
   } catch (err) {
+    if (isTmdbAbortError(err)) throw err;
     console.error('fetchDiscoverByGenreIds error:', err);
     return [];
   }
 }
 
-export async function fetchDiscoverByGenre(genreName) {
-  return fetchMoviesByGenreName(genreName);
+export async function fetchDiscoveryMovies({
+  query = '',
+  genres = [],
+  yearFrom = '',
+  yearTo = '',
+  minRating = '0',
+  sortBy = 'popularity.desc',
+  signal
+} = {}) {
+  if (!TMDB_API_KEY) {
+    throw new TmdbError('TMDb discovery is unavailable because the API key is not configured.', {
+      kind: 'configuration'
+    });
+  }
+
+  const searchQuery = String(query).trim();
+  const params = new URLSearchParams({
+    api_key: TMDB_API_KEY,
+    include_adult: 'false',
+    page: '1'
+  });
+
+  if (searchQuery) {
+    params.set('query', searchQuery);
+  } else {
+    params.set('sort_by', sortBy);
+    if (genres.length) params.set('with_genres', genres.join(','));
+    if (yearFrom) params.set('primary_release_date.gte', `${yearFrom}-01-01`);
+    if (yearTo) params.set('primary_release_date.lte', `${yearTo}-12-31`);
+    if (Number(minRating) > 0) params.set('vote_average.gte', String(minRating));
+  }
+
+  const endpoint = searchQuery ? '/search/movie' : '/discover/movie';
+  const url = `${TMDB_BASE_URL}${endpoint}?${params}`;
+  const data = await requestTmdbJson(url, { signal, ttlMs: 60 * 1000 });
+  const selectedGenres = new Set(genres.map(Number));
+  const results = (Array.isArray(data.results) ? data.results : [])
+    .filter((movie) => {
+      const releaseYear = Number(movie.release_date?.slice(0, 4)) || 0;
+      const matchesGenres = !selectedGenres.size || [...selectedGenres].every(
+        (id) => movie.genre_ids?.includes(id)
+      );
+      const matchesYear = (!yearFrom || releaseYear >= Number(yearFrom))
+        && (!yearTo || releaseYear <= Number(yearTo));
+      const matchesRating = Number(movie.vote_average || 0) >= Number(minRating || 0);
+      return matchesGenres && matchesYear && matchesRating;
+    })
+    .map((movie) => {
+      const title = movie.title || movie.original_title || 'Unknown Film';
+      const year = movie.release_date ? Number(movie.release_date.slice(0, 4)) || null : null;
+      const rating = Number(movie.vote_average || 0);
+      return {
+        id: movie.id,
+        tmdbId: movie.id,
+        name: title,
+        title,
+        year,
+        director: '',
+        genre: 'Cinema',
+        genreIds: movie.genre_ids || [],
+        overview: movie.overview || '',
+        rating: Number(rating.toFixed(1)),
+        voteAverage: Number(rating.toFixed(1)),
+        voteCount: movie.vote_count || 0,
+        popularity: Number(movie.popularity || 0),
+        poster: movie.poster_path ? `${TMDB_IMAGE_BASE}${movie.poster_path}` : null,
+        posterUrl: movie.poster_path ? `${TMDB_IMAGE_BASE}${movie.poster_path}` : null,
+        backdrop: movie.backdrop_path ? `${TMDB_BACKDROP_BASE}${movie.backdrop_path}` : null,
+        runtime: 0
+      };
+    });
+
+  const comparators = {
+    'popularity.desc': (a, b) => b.popularity - a.popularity,
+    'vote_average.desc': (a, b) => b.voteAverage - a.voteAverage || b.voteCount - a.voteCount,
+    'primary_release_date.desc': (a, b) => (b.year || 0) - (a.year || 0)
+  };
+  results.sort(comparators[sortBy] || comparators['popularity.desc']);
+  return results.slice(0, 24);
 }
 
-export async function fetchMoviesByGenreName(genreName) {
+export async function fetchDiscoverByGenre(genreName, options) {
+  return fetchMoviesByGenreName(genreName, options);
+}
+
+export async function fetchMoviesByGenreName(genreName, { signal } = {}) {
   if (!TMDB_API_KEY || !genreName) return [];
   const genreId = GENRE_ID_MAP[genreName] || 18;
   const cacheKey = `discover_genre_${genreId}`;
@@ -559,9 +609,7 @@ export async function fetchMoviesByGenreName(genreName) {
 
   try {
     const url = `${TMDB_BASE_URL}/discover/movie?api_key=${TMDB_API_KEY}&with_genres=${genreId}&sort_by=popularity.desc&vote_count.gte=120&page=1`;
-    const res = await fetch(url);
-    if (!res.ok) return [];
-    const data = await res.json();
+    const data = await requestTmdbJson(url, { signal, ttlMs: 5 * 60 * 1000 });
 
     const results = (data.results || []).slice(0, 24).map(m => ({
       id: m.id,
@@ -585,12 +633,13 @@ export async function fetchMoviesByGenreName(genreName) {
     setCache(cache);
     return results;
   } catch (err) {
+    if (isTmdbAbortError(err)) throw err;
     console.error('fetchMoviesByGenreName error:', err);
     return [];
   }
 }
 
-export async function fetchMoviesByYear(year) {
+export async function fetchMoviesByYear(year, { signal } = {}) {
   if (!TMDB_API_KEY || !year) return [];
   const yearNum = parseInt(year, 10);
   if (!yearNum || isNaN(yearNum)) return [];
@@ -601,9 +650,7 @@ export async function fetchMoviesByYear(year) {
 
   try {
     const url = `${TMDB_BASE_URL}/discover/movie?api_key=${TMDB_API_KEY}&primary_release_year=${yearNum}&sort_by=popularity.desc&vote_count.gte=80&page=1`;
-    const res = await fetch(url);
-    if (!res.ok) return [];
-    const data = await res.json();
+    const data = await requestTmdbJson(url, { signal, ttlMs: 5 * 60 * 1000 });
 
     const results = (data.results || []).slice(0, 24).map(m => ({
       id: m.id,
@@ -627,6 +674,7 @@ export async function fetchMoviesByYear(year) {
     setCache(cache);
     return results;
   } catch (err) {
+    if (isTmdbAbortError(err)) throw err;
     console.error('fetchMoviesByYear error:', err);
     return [];
   }
@@ -644,7 +692,7 @@ function isNonActingCredit(credit) {
   if (job && NON_ACTING_CREDIT_RE.test(job)) return true;
   return false;
 }
-export async function fetchPersonFilmography(personIdOrName, preferredRole = '') {
+export async function fetchPersonFilmography(personIdOrName, preferredRole = '', { signal } = {}) {
   const isNumericId =
     typeof personIdOrName === 'number' ||
     (typeof personIdOrName === 'string' && /^\d+$/.test(personIdOrName.trim()));
@@ -652,15 +700,9 @@ export async function fetchPersonFilmography(personIdOrName, preferredRole = '')
   if (isNumericId) {
     const personId = Number(personIdOrName);
     if (!personId || !TMDB_API_KEY) return [];
-    if (personFilmographyCache.has(personId)) {
-      return personFilmographyCache.get(personId);
-    }
-
     try {
       const url = `${TMDB_BASE_URL}/person/${personId}/movie_credits?api_key=${TMDB_API_KEY}`;
-      const res = await fetch(url);
-      if (!res.ok) return [];
-      const data = await res.json();
+      const data = await requestTmdbJson(url, { signal, ttlMs: CACHE_TTL_MS });
 
       const byId = new Map();
       for (const m of (data.cast || [])) {
@@ -703,9 +745,9 @@ export async function fetchPersonFilmography(personIdOrName, preferredRole = '')
         .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
         .map(({ popularity, ...rest }) => rest);
 
-      personFilmographyCache.set(personId, movies);
       return movies;
     } catch (err) {
+      if (isTmdbAbortError(err)) throw err;
       console.error('fetchPersonFilmography error:', err);
       return [];
     }
@@ -724,17 +766,13 @@ export async function fetchPersonFilmography(personIdOrName, preferredRole = '')
   try {
     // 1. Search for Person
     const searchUrl = `${TMDB_BASE_URL}/search/person?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(name.trim())}&include_adult=false`;
-    const searchRes = await fetch(searchUrl);
-    if (!searchRes.ok) return { person: null, movies: [] };
-    const searchData = await searchRes.json();
+    const searchData = await requestTmdbJson(searchUrl, { signal, ttlMs: 5 * 60 * 1000 });
     const firstPerson = (searchData.results || [])[0];
     if (!firstPerson) return { person: null, movies: [] };
 
     // 2. Fetch Full Person Details + Movie Credits
     const detailUrl = `${TMDB_BASE_URL}/person/${firstPerson.id}?api_key=${TMDB_API_KEY}&append_to_response=movie_credits`;
-    const detailRes = await fetch(detailUrl);
-    if (!detailRes.ok) return { person: null, movies: [] };
-    const detailData = await detailRes.json();
+    const detailData = await requestTmdbJson(detailUrl, { signal, ttlMs: CACHE_TTL_MS });
 
     const personInfo = {
       id: detailData.id,
@@ -806,17 +844,18 @@ export async function fetchPersonFilmography(personIdOrName, preferredRole = '')
     setCache(cache);
     return result;
   } catch (err) {
+    if (isTmdbAbortError(err)) throw err;
     console.error('fetchPersonFilmography error:', err);
     return { person: null, movies: [] };
   }
 }
 
-export async function fetchSimilarMovies(tmdbId, movieName = '', year = null) {
+export async function fetchSimilarMovies(tmdbId, movieName = '', year = null, { signal } = {}) {
   if (!TMDB_API_KEY) return [];
 
   let targetId = tmdbId;
   if (!targetId && movieName) {
-    const meta = await fetchMovieMetadataByName(movieName, year);
+    const meta = await fetchMovieMetadataByName(movieName, year, { signal });
     targetId = meta?.tmdbId;
   }
 
@@ -829,13 +868,16 @@ export async function fetchSimilarMovies(tmdbId, movieName = '', year = null) {
   try {
     // Try recommendations first, fallback to similar
     let url = `${TMDB_BASE_URL}/movie/${targetId}/recommendations?api_key=${TMDB_API_KEY}&page=1`;
-    let res = await fetch(url);
-    let data = res.ok ? await res.json() : null;
+    let data;
+    try {
+      data = await requestTmdbJson(url, { signal, ttlMs: 5 * 60 * 1000 });
+    } catch (err) {
+      if (isTmdbAbortError(err)) throw err;
+    }
 
     if (!data || !data.results || data.results.length === 0) {
       url = `${TMDB_BASE_URL}/movie/${targetId}/similar?api_key=${TMDB_API_KEY}&page=1`;
-      res = await fetch(url);
-      data = res.ok ? await res.json() : null;
+      data = await requestTmdbJson(url, { signal, ttlMs: 5 * 60 * 1000 });
     }
 
     if (!data || !data.results) return [];
@@ -862,6 +904,7 @@ export async function fetchSimilarMovies(tmdbId, movieName = '', year = null) {
     setCache(cache);
     return results;
   } catch (err) {
+    if (isTmdbAbortError(err)) throw err;
     console.error('fetchSimilarMovies error:', err);
     return [];
   }

@@ -2,6 +2,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import MovieCard from '../components/MovieCard';
 import PosterImage from '../components/PosterImage';
+import VirtualizedMovieGrid from '../components/VirtualizedMovieGrid';
 import { 
   Calendar, 
   Film, 
@@ -22,6 +23,10 @@ import {
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const INITIAL_MONTHS_COUNT = 4;
+
+function getScrollBehavior() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+}
 
 function formatCardDate(dateStr) {
   if (!dateStr || typeof dateStr !== 'string' || dateStr.length < 10) return null;
@@ -106,7 +111,7 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
 
   // Check if any filter is active
   const hasActiveFilters = searchQuery.trim() !== '' || selectedMonth !== 'ALL' || selectedGenre !== 'ALL' || selectedRating !== 'ALL';
-  const activeFilterCount = (selectedMonth !== 'ALL' ? 1 : 0) + (selectedGenre !== 'ALL' ? 1 : 0) + (selectedRating !== 'ALL' ? 1 : 0);
+  const activeFilterCount = (searchQuery.trim() ? 1 : 0) + (selectedMonth !== 'ALL' ? 1 : 0) + (selectedGenre !== 'ALL' ? 1 : 0) + (selectedRating !== 'ALL' ? 1 : 0);
 
   const handleResetFilters = () => {
     setSearchQuery('');
@@ -304,7 +309,7 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
               setSelectedMonth(val);
               if (val !== 'ALL') {
                 setTimeout(() => {
-                  document.getElementById(`diary-month-${val}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  document.getElementById(`diary-month-${val}`)?.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
                 }, 60);
               }
             }}
@@ -348,6 +353,7 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
             <Search size={16} style={{ position: 'absolute', left: '14px', top: '14px', color: 'var(--text-dim)' }} />
             <input
               type="text"
+              aria-label="Search diary entries"
               placeholder="Search title, director, review notes..."
               className="form-input"
               style={{ paddingLeft: '40px', height: '44px', fontSize: '13.5px' }}
@@ -361,6 +367,8 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
             <button
               className={`btn-secondary ${isFiltersOpen || activeFilterCount > 0 ? 'active' : ''}`}
               onClick={() => setIsFiltersOpen(!isFiltersOpen)}
+              aria-expanded={isFiltersOpen}
+              aria-controls={isFiltersOpen ? 'diary-filter-controls' : undefined}
               style={{
                 height: '44px',
                 padding: '0 14px',
@@ -392,6 +400,8 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
             {hasActiveFilters && (
               <button
                 onClick={handleResetFilters}
+                type="button"
+                aria-label="Reset all filters"
                 className="btn-ghost"
                 style={{ color: 'var(--accent-ruby)', fontSize: '13px', fontWeight: '800', gap: '4px', height: '44px', padding: '0 10px' }}
                 title="Reset all filters"
@@ -401,10 +411,12 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
             )}
 
             {/* Grid / Table Toggle */}
-            <div className="view-mode-toggle">
+            <div className="view-mode-toggle" role="group" aria-label="Diary view mode">
               <button
                 className={`view-mode-btn ${viewMode === 'grid' ? 'active' : ''}`}
                 onClick={() => setViewMode('grid')}
+                type="button"
+                aria-pressed={viewMode === 'grid'}
                 title="Switch to Poster Grid View"
               >
                 <LayoutGrid size={15} />
@@ -413,6 +425,8 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
               <button
                 className={`view-mode-btn ${viewMode === 'table' ? 'active' : ''}`}
                 onClick={() => setViewMode('table')}
+                type="button"
+                aria-pressed={viewMode === 'table'}
                 title="Switch to Tabular Letterboxd View"
               >
                 <List size={15} />
@@ -424,10 +438,11 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
 
         {/* Collapsible Secondary Filter Dropdowns */}
         {isFiltersOpen && (
-          <div className="diary-toolbar-bottom" style={{ animation: 'viewFadeIn 0.18s ease forwards' }}>
+          <div id="diary-filter-controls" className="diary-toolbar-bottom" style={{ animation: 'viewFadeIn 0.18s ease forwards' }}>
             {/* Month Dropdown */}
             <select
               className="diary-filter-select"
+              aria-label="Filter diary by month"
               value={selectedMonth}
               onChange={(e) => setSelectedMonth(e.target.value)}
             >
@@ -442,6 +457,7 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
             {/* Genre Dropdown */}
             <select
               className="diary-filter-select"
+              aria-label="Filter diary by genre"
               value={selectedGenre}
               onChange={(e) => setSelectedGenre(e.target.value)}
             >
@@ -454,6 +470,7 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
             {/* Rating Dropdown */}
             <select
               className="diary-filter-select"
+              aria-label="Filter diary by rating"
               value={selectedRating}
               onChange={(e) => setSelectedRating(e.target.value)}
             >
@@ -466,6 +483,7 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
             {/* Sort Dropdown */}
             <select
               className="diary-filter-select"
+              aria-label="Sort diary entries"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
             >
@@ -477,6 +495,11 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
             </select>
           </div>
         )}
+      </div>
+
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {filteredAndSortedFilms.length} {filteredAndSortedFilms.length === 1 ? 'screening matches' : 'screenings match'}.
+        {' '}{activeFilterCount} {activeFilterCount === 1 ? 'active filter' : 'active filters'}.
       </div>
 
       {/* 4. Film Presentation Area (Grid or Table) */}
@@ -533,22 +556,19 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
               </div>
 
               {/* Full-Width Complete Month Poster Grid */}
-              <div style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
-                gap: '18px'
-              }}>
-                {section.films.map((film, fIdx) => {
+              <VirtualizedMovieGrid
+                items={section.films}
+                itemKey={(film, index) => film.id || `${film.name || film.Name || film.title}-${film.date || film.Watched_Date || film.Date}-${index}`}
+                columnGap={18}
+                rowGap={18}
+                renderItem={(film, fIdx) => {
                   const dateLabel = formatCardDate(film.date || film.Watched_Date || film.Date);
                   const isLiked = Boolean(film.liked || film.Liked);
                   const isRewatch = Boolean(film.rewatch || film.Rewatch === 'Yes' || film.Rewatch === true);
                   const hasReview = Boolean(film.review && String(film.review).trim().length > 0);
 
                   return (
-                    <div
-                      key={film.id || `${film.name || film.Name || film.title}-${film.date || film.Watched_Date || film.Date}-${fIdx}`}
-                      style={{ position: 'relative' }}
-                    >
+                    <div style={{ position: 'relative' }}>
                       <MovieCard
                         movie={film}
                         onSelect={onSelectMovie}
@@ -579,8 +599,8 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
                       )}
                     </div>
                   );
-                })}
-              </div>
+                }}
+              />
             </div>
             );
           })}
@@ -792,7 +812,7 @@ export default function DiaryView({ diary = [], totalWatchedCount, onSelectMovie
           </span>
           <button
             className="btn-ghost"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            onClick={() => window.scrollTo({ top: 0, behavior: getScrollBehavior() })}
             style={{ marginTop: '8px', fontSize: '12px', color: 'var(--text-muted)', gap: '4px' }}
           >
             <ArrowUp size={13} />

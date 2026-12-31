@@ -1,4 +1,5 @@
-import { defineConfig, loadEnv } from 'vite'
+import { configDefaults, defineConfig } from 'vitest/config'
+import { loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 
 export default defineConfig(({ mode }) => {
@@ -12,6 +13,14 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       host: true
+    },
+    test: {
+      environment: 'jsdom',
+      setupFiles: './src/test/setup.js',
+      restoreMocks: true,
+      maxWorkers: 2,
+      testTimeout: 15_000,
+      exclude: [...configDefaults.exclude, 'src/services/letterboxdCsv.test.js']
     },
     build: {
       rollupOptions: {

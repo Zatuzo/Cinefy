@@ -1,27 +1,28 @@
 // src/App.jsx
 import React, { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import CinefyNavbar from './components/CinefyNavbar';
-import QuickLogModal from './components/QuickLogModal';
 import { markActiveSlotCompletedByFilm } from './services/rotationService';
-import UploadModal from './components/UploadModal';
 import { supabase, isSupabaseConfigured } from './services/supabaseClient';
 import { fetchMovieMetadataByName, getCachedMovieMetadata, META_VERSION } from './services/tmdb';
 import { COLLECTION_KEYS, loadCollection, persistCollection, clearCollection } from './utils/storage';
 import { downloadLetterboxdCsv } from './utils/exportLetterboxd';
 
 import HomeView from './views/HomeView';
-import DiaryView from './views/DiaryView';
-import WatchlistView from './views/WatchlistView';
-import userLibrary from './data/userLibrary.json';
 
+const DiaryView = lazy(() => import('./views/DiaryView'));
+const WatchlistView = lazy(() => import('./views/WatchlistView'));
+const DiscoveryView = lazy(() => import('./views/DiscoveryView'));
 const RewindView = lazy(() => import('./views/RewindView'));
 const MixesView = lazy(() => import('./views/MixesView'));
 const AnalyticsView = lazy(() => import('./views/AnalyticsView'));
+const QuickLogModal = lazy(() => import('./components/QuickLogModal'));
+const UploadModal = lazy(() => import('./components/UploadModal'));
 
 const TAB_TITLES = {
   home: 'Cinefy • Home',
   diary: 'Cinefy • Diary',
   watchlist: 'Cinefy • Watchlist',
+  discover: 'Cinefy • Discover',
   mixes: 'Cinefy • Mixes',
   analytics: 'Cinefy • Analytics',
   rewind: 'Cinefy • Rewind'
@@ -45,8 +46,12 @@ function isSameFilm(f1, f2) {
   return false;
 }
 
-function normalizeDemoDiary() {
-  return (userLibrary.diary || []).map((item, idx) => ({
+function loadDemoLibrary() {
+  return import('./data/userLibrary.json').then(({ default: library }) => library);
+}
+
+function normalizeDemoDiary(library) {
+  return (library.diary || []).map((item, idx) => ({
     ...item,
     id: item.id !== undefined && item.id !== null ? item.id : `log_${idx}_${Date.now()}`
   }));
@@ -133,7 +138,29 @@ export default function App() {
     return 'demo';
   });
 
-  // Initialize from bundled userLibrary or localStorage
+  const [needsDemoDiary] = useState(() => {
+    try {
+      if (localStorage.getItem('cinefy_library_mode') === 'empty') return false;
+      const saved = localStorage.getItem('cinefy_diary');
+      const parsed = saved ? JSON.parse(saved) : null;
+      return !(Array.isArray(parsed) && parsed.length > 0);
+    } catch {
+      return true;
+    }
+  });
+  const [needsDemoWatchlist] = useState(() => {
+    try {
+      if (localStorage.getItem('cinefy_library_mode') === 'empty') return false;
+      const saved = localStorage.getItem('cinefy_watchlist');
+      if (!saved) return true;
+      JSON.parse(saved);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+
+  // Initialize from localStorage; demo data is loaded on demand.
   const [diary, setDiary] = useState(() => {
     try {
       if (localStorage.getItem('cinefy_library_mode') === 'empty') return [];
@@ -166,7 +193,7 @@ export default function App() {
     } catch (e) {
       console.warn("Could not read diary from localStorage:", e);
     }
-    return normalizeDemoDiary();
+    return [];
   });
 
   const [watchedCatalog, setWatchedCatalog] = useState(() => {
@@ -198,7 +225,7 @@ export default function App() {
     } catch (e) {
       console.warn("Could not read watchlist from localStorage:", e);
     }
-    return userLibrary.watchlist || [];
+    return [];
   });
 
   const [currentTab, setCurrentTab] = useState('home');
@@ -208,6 +235,7 @@ export default function App() {
   // Modals
   const [isQuickLogOpen, setIsQuickLogOpen] = useState(false);
   const [quickLogFilm, setQuickLogFilm] = useState(null);
+  const quickLogReturnFocusRef = useRef(null);
   const [isUploadOpen, setIsUploadOpen] = useState(false);
 
   // Optional Supabase Auth & Cloud Sync
@@ -246,6 +274,35 @@ export default function App() {
   useEffect(() => { diaryRef.current = diary; }, [diary]);
   useEffect(() => { watchlistRef.current = watchlist; }, [watchlist]);
   useEffect(() => { libraryModeRef.current = libraryMode; }, [libraryMode]);
+
+  useEffect(() => {
+    if (libraryMode === 'empty' || (!needsDemoDiary && !needsDemoWatchlist)) return undefined;
+
+    let active = true;
+    loadDemoLibrary().then((library) => {
+      if (!active || libraryModeRef.current !== libraryMode) return;
+      if (needsDemoDiary) {
+        setDiary((previous) => (
+          libraryModeRef.current === 'empty' || previous.length > 0
+            ? previous
+            : normalizeDemoDiary(library)
+        ));
+      }
+      if (needsDemoWatchlist) {
+        setWatchlist((previous) => (
+          libraryModeRef.current === 'empty' || previous.length > 0
+            ? previous
+            : library.watchlist || []
+        ));
+      }
+    }).catch((error) => {
+      if (active) console.error('Failed to load the bundled demo library:', error);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // IndexedDB hydration: collections load async on mount; localStorage is migrated automatically.
   const [collectionsHydrated, setCollectionsHydrated] = useState(false);
@@ -1106,11 +1163,16 @@ export default function App() {
     }
   };
 
-  const handleLoadDemoProfile = () => {
-    setDiary(normalizeDemoDiary());
-    setWatchedCatalog([]);
-    setWatchlist(userLibrary.watchlist || []);
-    setLibraryMode('demo');
+  const handleLoadDemoProfile = async () => {
+    try {
+      const library = await loadDemoLibrary();
+      setDiary(normalizeDemoDiary(library));
+      setWatchedCatalog([]);
+      setWatchlist(library.watchlist || []);
+      setLibraryMode('demo');
+    } catch (error) {
+      console.error('Failed to load the bundled demo library:', error);
+    }
   };
 
   const handleClearLocalData = () => {
@@ -1157,10 +1219,15 @@ export default function App() {
     return downloadLetterboxdCsv(diary, undefined, { sinceDate });
   };
 
-  const handleOpenQuickLog = (film = null) => {
+  const handleOpenQuickLog = useCallback((film = null) => {
+    const activeElement = document.activeElement;
+    quickLogReturnFocusRef.current =
+      activeElement instanceof HTMLElement && activeElement !== document.body
+        ? activeElement
+        : null;
     setQuickLogFilm(film);
     setIsQuickLogOpen(true);
-  };
+  }, []);
 
   const handleSelectMix = (mix) => {
     setActiveMix(mix);
@@ -1207,7 +1274,13 @@ export default function App() {
       />
 
       {/* 2. Main Centered Cinema Content */}
-      <main className="cf-main-wrapper">
+      <main
+        id="main-view-panel"
+        className="cf-main-wrapper"
+        role="tabpanel"
+        aria-label={`Current ${currentTab} view`}
+        tabIndex={0}
+      >
         <Suspense fallback={
           <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <div style={{ width: '28px', height: '28px', borderRadius: '50%', border: '3px solid rgba(251,54,64,0.25)', borderTopColor: 'var(--accent-ruby)', animation: 'cf-spin 0.8s linear infinite' }} />
@@ -1263,6 +1336,10 @@ export default function App() {
           />
         )}
 
+        {currentTab === 'discover' && (
+          <DiscoveryView onSelectMovie={handleOpenQuickLog} />
+        )}
+
         {currentTab === 'mixes' && (
           <MixesView
             diary={[...diary, ...watchedCatalog]}
@@ -1285,33 +1362,42 @@ export default function App() {
       </main>
 
       {/* Modals */}
-      <QuickLogModal
-        isOpen={isQuickLogOpen}
-        initialMovie={quickLogFilm}
-        diary={diary}
-        watchlist={watchlist}
-        onClose={() => {
-          setIsQuickLogOpen(false);
-          const url = new URL(window.location.href);
-          if (url.searchParams.has('movie')) {
-            url.searchParams.delete('movie');
-            window.history.pushState(null, '', url.toString());
-          }
-        }}
-        onSaveFilm={handleSaveFilm}
-        onDeleteFilm={handleDeleteFilm}
-        onToggleWatchlist={handleToggleWatchlist}
-      />
+      {isQuickLogOpen && (
+        <Suspense fallback={<div className="modal-loading" role="status">Loading film log…</div>}>
+          <QuickLogModal
+            isOpen={isQuickLogOpen}
+            initialMovie={quickLogFilm}
+            returnFocusRef={quickLogReturnFocusRef}
+            diary={diary}
+            watchlist={watchlist}
+            onClose={() => {
+              setIsQuickLogOpen(false);
+              const url = new URL(window.location.href);
+              if (url.searchParams.has('movie')) {
+                url.searchParams.delete('movie');
+                window.history.pushState(null, '', url.toString());
+              }
+            }}
+            onSaveFilm={handleSaveFilm}
+            onDeleteFilm={handleDeleteFilm}
+            onToggleWatchlist={handleToggleWatchlist}
+          />
+        </Suspense>
+      )}
 
-      <UploadModal
-        isOpen={isUploadOpen}
-        onClose={() => setIsUploadOpen(false)}
-        onDataLoaded={handleDataLoaded}
-        onNavigateDiary={() => {
-          setIsUploadOpen(false);
-          setActiveView('diary');
-        }}
-      />
+      {isUploadOpen && (
+        <Suspense fallback={<div className="modal-loading" role="status">Loading import tools…</div>}>
+          <UploadModal
+            isOpen={isUploadOpen}
+            onClose={() => setIsUploadOpen(false)}
+            onDataLoaded={handleDataLoaded}
+            onNavigateDiary={() => {
+              setIsUploadOpen(false);
+              setActiveView('diary');
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

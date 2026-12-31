@@ -1,7 +1,7 @@
 // src/components/RotationBoard.jsx
 import React, { useState, useEffect } from 'react';
 import { RefreshCw, Check, Sparkles, Clock, User } from 'lucide-react';
-import PosterImage from './PosterImage';
+import { ActionBar, CardAction, MetadataSlot, PosterFrame, SkeletonState } from './CardPrimitives';
 import {
   getActiveCycle,
   generateRotation,
@@ -30,6 +30,34 @@ function buildSyncCycle(watchlist) {
     slots: { 1: picks[0], 2: picks[1], 3: picks[2] },
     completed_slots: {}
   };
+}
+
+function RotationBoardSkeleton() {
+  return (
+    <SkeletonState className="rotation-board-grid" label="Loading rotation cycle">
+      {[1, 2, 3].map((slotNum) => (
+        <article className="rotation-card rotation-card-skeleton" key={slotNum} aria-hidden="true">
+          <div className="rotation-card-top">
+            <span className="skeleton-line rotation-skeleton-badge" />
+          </div>
+          <div className="rotation-card-body">
+            <PosterFrame className="rotation-card-poster">
+              <div className="poster-skeleton" />
+            </PosterFrame>
+            <MetadataSlot className="rotation-card-info">
+              <span className="skeleton-line rotation-skeleton-title" />
+              <span className="skeleton-line rotation-skeleton-meta" />
+              <span className="skeleton-line rotation-skeleton-director" />
+            </MetadataSlot>
+          </div>
+          <ActionBar className="rotation-card-actions">
+            <span className="skeleton-line rotation-skeleton-action" />
+            <span className="skeleton-line rotation-skeleton-action" />
+          </ActionBar>
+        </article>
+      ))}
+    </SkeletonState>
+  );
 }
 
 export default function RotationBoard({ userId, watchlist = [], diary = [], onSelectMovie, collapsed = false, headerAction = null }) {
@@ -165,7 +193,7 @@ export default function RotationBoard({ userId, watchlist = [], diary = [], onSe
       </div>
 
       {collapsed ? null : isLoading ? (
-        <div className="rotation-board-empty">Loading rotation cycle...</div>
+        <RotationBoardSkeleton />
       ) : !cycle ? (
         <div className="rotation-board-empty">
           No active rotation yet. Generate a balanced 3-movie cycle to start screening.
@@ -207,11 +235,15 @@ export default function RotationBoard({ userId, watchlist = [], diary = [], onSe
                 </div>
 
                 <div className={`rotation-card-body ${movie && onSelectMovie ? 'is-actionable' : ''}`}>
-                  <div className="rotation-card-poster" aria-hidden={movie && onSelectMovie ? 'true' : undefined}>
-                    <PosterImage src={poster} name={title} year={year} />
-                  </div>
+                  <PosterFrame
+                    src={poster}
+                    name={title}
+                    year={year}
+                    className="rotation-card-poster"
+                    aria-hidden={movie && onSelectMovie ? 'true' : undefined}
+                  />
 
-                  <div className="rotation-card-info" aria-hidden={movie && onSelectMovie ? 'true' : undefined}>
+                  <MetadataSlot className="rotation-card-info" aria-hidden={movie && onSelectMovie ? 'true' : undefined}>
                     <h3 className="rotation-card-title">{title}</h3>
                     <div className="rotation-card-meta">
                       <span>{year}</span>
@@ -228,19 +260,18 @@ export default function RotationBoard({ userId, watchlist = [], diary = [], onSe
                         <span>{director}</span>
                       </div>
                     )}
-                  </div>
+                  </MetadataSlot>
 
                   {movie && onSelectMovie && (
-                    <button
-                      type="button"
+                    <CardAction
                       className="rotation-card-body-action"
                       onClick={() => onSelectMovie(movie)}
-                      aria-label={`Open ${title} (${year})${runtime ? `, ${runtime} minutes` : ''}${director ? `, directed by ${director}` : ''}`}
+                      label={`Open ${title} (${year})${runtime ? `, ${runtime} minutes` : ''}${director ? `, directed by ${director}` : ''}`}
                     />
                   )}
                 </div>
 
-                <div className="rotation-card-actions">
+                <ActionBar className="rotation-card-actions">
                   <button
                     type="button"
                     className="btn-secondary rotation-action-btn"
@@ -261,7 +292,7 @@ export default function RotationBoard({ userId, watchlist = [], diary = [], onSe
                     <Check size={13} />
                     <span>{isSlotDone ? 'Watched' : 'Mark Watched'}</span>
                   </button>
-                </div>
+                </ActionBar>
               </article>
             );
           })}

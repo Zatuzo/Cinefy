@@ -1,88 +1,39 @@
 // src/services/csvParser.js
 import { fetchMovieMetadataByName } from './tmdb';
+import { createCSVParser, validateCSVRecords } from './letterboxdCsv';
+import { CSVEncodingError, decodeCSVByteStream } from './csvStream';
 
-export function parseCSVText(csvText) {
-  if (!csvText || typeof csvText !== 'string') return [];
-  csvText = csvText.replace(/^\uFEFF/, '');
-
-  const parsedRows = [];
-  let currentRow = [];
-  let currentField = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < csvText.length; i++) {
-    const char = csvText[i];
-
-    if (inQuotes) {
-      if (char === '"') {
-        if (csvText[i + 1] === '"') {
-          currentField += '"';
-          i++;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        currentField += char;
-      }
-    } else if (char === '"') {
-      inQuotes = true;
-    } else if (char === ',') {
-      currentRow.push(currentField);
-      currentField = '';
-    } else if (char === '\r' || char === '\n') {
-      if (char === '\r' && csvText[i + 1] === '\n') {
-        i++;
-      }
-      currentRow.push(currentField);
-      if (currentRow.some(cell => cell.trim().length > 0)) {
-        parsedRows.push(currentRow);
-      }
-      currentRow = [];
-      currentField = '';
-    } else {
-      currentField += char;
+function createZipEntryStream(entry) {
+  return new ReadableStream({
+    start(controller) {
+      const helper = entry.internalStream('uint8array');
+      helper.on('data', (chunk) => controller.enqueue(chunk));
+      helper.on('error', (error) => controller.error(error));
+      helper.on('end', () => controller.close());
+      helper.resume();
     }
-  }
-
-  currentRow.push(currentField);
-  if (currentRow.some(cell => cell.trim().length > 0)) {
-    parsedRows.push(currentRow);
-  }
-
-  if (parsedRows.length === 0) return [];
-
-  // Find header line
-  let headerIndex = 0;
-  for (let i = 0; i < Math.min(10, parsedRows.length); i++) {
-    const lower = parsedRows[i].join(',').toLowerCase();
-    if (lower.includes('name') || lower.includes('watched date') || lower.includes('rating') || lower.includes('uri')) {
-      headerIndex = i;
-      break;
-    }
-  }
-
-  const headers = parsedRows[headerIndex].map(h => h.replace(/^\uFEFF/, '').trim());
-  const rows = [];
-  for (let i = headerIndex + 1; i < parsedRows.length; i++) {
-    const values = parsedRows[i];
-    if (values.length >= headers.length - 2) {
-      const obj = {};
-      headers.forEach((h, idx) => {
-        obj[h] = values[idx] !== undefined ? values[idx].trim() : '';
-      });
-      rows.push(obj);
-    }
-  }
-  return rows;
+  });
 }
+
+/**
+ * Process Letterboxd CSV files and return normalized library data plus import
+ * diagnostics. `onProgress` receives structured phase, percentage and status.
+ *
+ * @param {File[]} files
+ * @param {(progress: { phase: string, percent: number, status: string }) => void} [onProgress]
+ * @param {{ diary?: object[], watchedOnly?: object[], watchlist?: object[] }|null} [existing]
+ */
 
 export async function processLetterboxdFiles(files, onProgress, existing = null) {
   const fileDataMap = {};
+  const importIssues = [];
+  const reportProgress = (phase, percent, status) => {
+    onProgress?.({ phase, percent: Math.min(100, Math.max(0, Math.round(percent))), status });
+  };
 
-  const assignCsvText = (rawPath, text) => {
+  const assignCsvRows = (rawPath, rows) => {
     const norm = rawPath.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
     const base = norm.split('/').pop() || norm;
-    const rows = parseCSVText(text);
 
     if (norm === 'likes/films.csv' || norm.endsWith('/likes/films.csv')) {
       fileDataMap['likes_films'] = rows;
@@ -103,9 +54,11 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
     }
   };
 
+  const csvFiles = [];
   for (const file of files) {
     const lowerName = file.name.toLowerCase();
     if (lowerName.endsWith('.zip') || file.type === 'application/zip') {
+      reportProgress('extracting', 0, `Opening ${file.name}...`);
       const { default: JSZip } = await import('jszip');
       const zip = await JSZip.loadAsync(file);
       const entries = Object.entries(zip.files);
@@ -122,14 +75,56 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
           continue;
         }
         if (!lowerPath.endsWith('.csv')) continue;
-        const text = await zipEntry.async('text');
-        assignCsvText(cleanPath, text);
+        csvFiles.push({
+          path: cleanPath,
+          stream: () => createZipEntryStream(zipEntry),
+          size: zipEntry._data?.uncompressedSize || 0
+        });
       }
     } else {
-      const text = await file.text();
-      assignCsvText(file.name, text);
+      csvFiles.push({
+        path: file.name,
+        stream: () => file.stream(),
+        size: file.size || 0
+      });
     }
   }
+
+  const totalBytes = csvFiles.reduce((sum, file) => sum + file.size, 0);
+  let processedBytes = 0;
+  for (let index = 0; index < csvFiles.length; index++) {
+    const csvFile = csvFiles[index];
+    const parser = createCSVParser();
+    let fileBytes = 0;
+    reportProgress('reading', totalBytes > 0 ? (processedBytes / totalBytes) * 50 : (index / Math.max(1, csvFiles.length)) * 50,
+      `Reading ${csvFile.path}...`);
+    try {
+      for await (const text of decodeCSVByteStream(csvFile.stream(), (byteCount) => {
+        fileBytes += byteCount;
+        const fraction = totalBytes > 0
+          ? (processedBytes + Math.min(fileBytes, csvFile.size)) / totalBytes
+          : (index + Math.min(fileBytes / 65536, 1)) / Math.max(1, csvFiles.length);
+        reportProgress('reading', fraction * 50, `Reading ${csvFile.path}...`);
+      })) parser.write(text);
+      const { records, issues } = parser.finish();
+      const validated = validateCSVRecords(records, issues, csvFile.path);
+      assignCsvRows(csvFile.path, validated.rows);
+      importIssues.push(...validated.issues);
+    } catch (error) {
+      importIssues.push({
+        type: error instanceof CSVEncodingError ? 'encoding' : 'read',
+        file: csvFile.path,
+        line: null,
+        message: error instanceof CSVEncodingError
+          ? 'The file encoding is invalid or unsupported. Save the CSV as UTF-8 and try again.'
+          : `Could not read this file: ${error.message || 'unknown read error'}.`
+      });
+    }
+    processedBytes += csvFile.size || fileBytes;
+    reportProgress('reading', totalBytes > 0 ? (processedBytes / totalBytes) * 50 : ((index + 1) / Math.max(1, csvFiles.length)) * 50,
+      `Read ${index + 1} of ${csvFiles.length} file${csvFiles.length === 1 ? '' : 's'}.`);
+  }
+  reportProgress('validating', 55, 'Validating CSV rows...');
 
   // 1. Build Review & Rating Lookup Maps from reviews.csv and ratings.csv
   const reviewsMap = new Map();
@@ -183,7 +178,8 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
         watchlistCount: 0,
         likedCount: 0,
         hasProfile: false
-      }
+      },
+      importIssues
     };
   }
 
@@ -480,15 +476,24 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
     };
   }
 
-  if (onProgress) onProgress(60);
+  reportProgress('preparing', 60, 'Preparing imported data...');
 
   // 4. Fast Parallel Enrichment for initial films so UI is instantly rich
   const enrichCount = Math.min(diary.length, 24);
   const enrichPromises = [];
+  const totalEnrichments = enrichCount + Math.min(watchlist.length, 16);
+  let completedEnrichments = 0;
+  const trackEnrichment = (promise) => promise.finally(() => {
+    completedEnrichments++;
+    const percent = totalEnrichments > 0
+      ? 60 + (completedEnrichments / totalEnrichments) * 38
+      : 98;
+    reportProgress('enriching', percent, `Enriching films (${completedEnrichments}/${totalEnrichments})...`);
+  });
 
   for (let i = 0; i < enrichCount; i++) {
     enrichPromises.push(
-      fetchMovieMetadataByName(diary[i].name, diary[i].year).then(meta => {
+      trackEnrichment(fetchMovieMetadataByName(diary[i].name, diary[i].year).then(meta => {
         if (meta) {
           diary[i].tmdbId = meta.tmdbId || diary[i].tmdbId;
           diary[i].director = meta.director || diary[i].director;
@@ -509,7 +514,7 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
           diary[i].spokenLanguages = meta.spokenLanguages;
           diary[i].metaVersion = meta.metaVersion || 2;
         }
-      }).catch(() => {})
+      }).catch(() => {}))
     );
   }
 
@@ -517,7 +522,7 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
   const watchEnrichCount = Math.min(watchlist.length, 16);
   for (let i = 0; i < watchEnrichCount; i++) {
     enrichPromises.push(
-      fetchMovieMetadataByName(watchlist[i].name, watchlist[i].year).then(meta => {
+      trackEnrichment(fetchMovieMetadataByName(watchlist[i].name, watchlist[i].year).then(meta => {
         if (meta) {
           watchlist[i].director = meta.director || watchlist[i].director;
           watchlist[i].genre = meta.genre || watchlist[i].genre || 'Cinema';
@@ -525,13 +530,13 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
           watchlist[i].poster = meta.poster;
           watchlist[i].backdrop = meta.backdrop;
         }
-      }).catch(() => {})
+      }).catch(() => {}))
     );
   }
 
   await Promise.allSettled(enrichPromises);
 
-  if (onProgress) onProgress(100);
+  reportProgress('complete', 100, 'Import data ready.');
 
   return {
     diary,
@@ -547,6 +552,7 @@ export async function processLetterboxdFiles(files, onProgress, existing = null)
       addedCounts: hasExisting
         ? { diary: addedDiaryCount, watched: addedWatchedCount, watchlist: addedWatchlistCount }
         : null
-    }
+    },
+    importIssues
   };
 }

@@ -10,6 +10,7 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [statusMsg, setStatusMsg] = useState('');
+  const [importIssues, setImportIssues] = useState([]);
   const [importedSummary, setImportedSummary] = useState(null);
 
   const [importMode, setImportMode] = useState('merge'); // 'merge' | 'replace'
@@ -90,10 +91,11 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
       const last = focusableElements[focusableElements.length - 1];
       const focusIsOutsideDialog = !dialog.contains(document.activeElement);
 
-      if (event.shiftKey && (document.activeElement === first || focusIsOutsideDialog)) {
+      const focusIsOnDialog = document.activeElement === dialog;
+      if (event.shiftKey && (document.activeElement === first || focusIsOutsideDialog || focusIsOnDialog)) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && (document.activeElement === last || focusIsOutsideDialog)) {
+      } else if (!event.shiftKey && (document.activeElement === last || focusIsOutsideDialog || focusIsOnDialog)) {
         event.preventDefault();
         first.focus();
       }
@@ -117,15 +119,20 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
     if (!files || files.length === 0) return;
     setIsProcessing(true);
     setStatusMsg('Parsing Letterboxd export CSVs...');
+    setProgress(0);
+    setImportIssues([]);
     setImportedSummary(null);
     setPreviewData(null);
 
     try {
       const merging = importMode === 'merge' && hasExistingLibrary;
       const existing = merging ? existingLibraryRef.current : null;
-      const { diary, watchedOnly, watchlist, profile, stats } = await processLetterboxdFiles(files, (pct) => {
-        setProgress(pct);
+      const { diary, watchedOnly, watchlist, profile, stats, importIssues: issues = [] } =
+        await processLetterboxdFiles(files, (progressState) => {
+          setProgress(progressState.percent);
+          setStatusMsg(progressState.status);
       }, existing);
+      setImportIssues(issues);
 
       if (merging) {
         const mergedDiary = [...existing.diary, ...diary];
@@ -181,6 +188,12 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
     } catch (err) {
       console.error(err);
       setStatusMsg('Error reading files. Please select a valid Letterboxd .zip or .csv export.');
+      setImportIssues([{
+        type: 'read',
+        file: 'Selected files',
+        line: null,
+        message: err instanceof Error ? err.message : 'The selected files could not be read.'
+      }]);
       setIsProcessing(false);
     }
   };
@@ -259,7 +272,7 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
             type="button"
             onClick={onClose}
             aria-label="Close import dialog"
-            style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '4px' }}
+            style={{ width: '44px', height: '44px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', border: 'none', borderRadius: '6px', color: 'var(--text-muted)', cursor: 'pointer', padding: '4px' }}
           >
             <X size={18} />
           </button>
@@ -389,22 +402,70 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
 
         {/* Progress Bar */}
         {isProcessing && (
-          <div style={{ marginBottom: '16px' }}>
+          <div style={{ marginBottom: '16px' }} role="status" aria-live="polite" aria-atomic="false">
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '6px' }}>
               <span>{statusMsg}</span>
-              {progress > 0 && <span>{progress}%</span>}
+              {progress > 0 && <span aria-hidden="true">{progress}%</span>}
             </div>
-            <div style={{ width: '100%', height: '5px', background: '#1e2838', borderRadius: '3px', overflow: 'hidden' }}>
-              <div style={{ width: progress > 0 ? `${progress}%` : '100%', height: '100%', background: 'var(--accent-ruby)', transition: 'width 0.15s ease' }} />
+            <div
+              role="progressbar"
+              aria-label="Import progress"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow={progress}
+              style={{ width: '100%', height: '5px', background: '#1e2838', borderRadius: '3px', overflow: 'hidden' }}
+            >
+              <div
+                aria-hidden="true"
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  background: 'var(--accent-ruby)',
+                  transform: `scaleX(${progress > 0 ? progress / 100 : 1})`,
+                  transformOrigin: 'left center',
+                  transition: 'transform 0.15s ease'
+                }}
+              />
             </div>
+          </div>
+        )}
+
+        {importIssues.length > 0 && (
+          <div
+            role="alert"
+            aria-live="assertive"
+            style={{
+              maxHeight: '150px',
+              overflowY: 'auto',
+              marginBottom: '16px',
+              padding: '10px 12px',
+              border: '1px solid rgba(248, 113, 113, 0.35)',
+              borderRadius: 'var(--radius-sm)',
+              background: 'rgba(127, 29, 29, 0.16)',
+              color: '#fecaca',
+              fontSize: '12px',
+              lineHeight: 1.5
+            }}
+          >
+            <div style={{ fontWeight: 700, marginBottom: '4px' }}>
+              {importIssues.length} import issue{importIssues.length === 1 ? '' : 's'}
+            </div>
+            <ul style={{ margin: 0, paddingLeft: '18px' }}>
+              {importIssues.map((issue, index) => (
+                <li key={`${issue.file}-${issue.line}-${issue.type}-${index}`}>
+                  <b>{issue.file}{issue.line ? `:${issue.line}` : ''}</b>: {issue.message}
+                </li>
+              ))}
+            </ul>
           </div>
         )}
 
         {!isProcessing && !previewData && !importedSummary && statusMsg && (
           <div
             className="upload-status-message"
-            role="status"
-            aria-live="polite"
+            role={statusMsg.startsWith('Error') || statusMsg.startsWith('No valid') ? 'alert' : 'status'}
+            aria-live={statusMsg.startsWith('Error') || statusMsg.startsWith('No valid') ? 'assertive' : 'polite'}
+            aria-atomic="true"
           >
             {statusMsg}
           </div>
@@ -412,16 +473,21 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
 
         {/* Dry-run Preview Banner */}
         {previewData && (
-          <div style={{
-            background: 'rgba(59, 130, 246, 0.1)',
-            border: '1px solid rgba(59, 130, 246, 0.35)',
-            borderRadius: 'var(--radius-sm)',
-            padding: '12px 14px',
-            marginBottom: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px'
-          }}>
+          <div
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            style={{
+              background: 'rgba(59, 130, 246, 0.1)',
+              border: '1px solid rgba(59, 130, 246, 0.35)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '12px 14px',
+              marginBottom: '16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px'
+            }}
+          >
             <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#fff' }}>
               Import preview ({previewData.mode === 'merge' ? 'Merge' : 'Replace all'})
             </div>
@@ -445,16 +511,21 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
 
         {/* Success / Status Banner */}
         {importedSummary && (
-          <div style={{
-            background: 'rgba(16, 185, 129, 0.12)',
-            border: '1px solid rgba(16, 185, 129, 0.3)',
-            borderRadius: 'var(--radius-sm)',
-            padding: '12px 14px',
-            marginBottom: '16px',
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: '10px'
-          }}>
+          <div
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            style={{
+              background: 'rgba(16, 185, 129, 0.12)',
+              border: '1px solid rgba(16, 185, 129, 0.3)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '12px 14px',
+              marginBottom: '16px',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '10px'
+            }}
+          >
             <CheckCircle2 size={18} style={{ color: '#10b981', flexShrink: 0, marginTop: '2px' }} />
             <div style={{ fontSize: '12.5px', color: '#ffffff', lineHeight: 1.5 }}>
               <div style={{ fontWeight: 700, marginBottom: '4px' }}>
