@@ -108,8 +108,8 @@ All styles are contained in `src/styles/` and imported via `import './styles/com
 ---
 
 ## 📚 API & Data Sources
-- **TMDb** – All movie metadata (posters, backdrops, runtime, director, genres) is fetched via the TMDb API. Responses are cached with Vite's built‑in fetch wrapper.
-- **Letterboxd Export** – Import your `watchlist.csv` and `diary.csv` via the UI; the app parses them with `csvParser.js` and normalises fields for internal use.
+- **TMDb** – All movie metadata (posters, backdrops, runtime, director, genres) is fetched via the TMDb API. The client deduplicates in-flight requests, applies TTL caching, retries rate limits with backoff, and supports cancellation.
+- **Letterboxd Export** – CSV files are read in chunks, decoded as UTF-8 or BOM-marked UTF-16, and parsed/validated by the pure helpers in `letterboxdCsv.js`. Invalid schemas and rows are reported inline; valid rows from the remaining files can still be imported.
 
 ---
 
@@ -117,7 +117,7 @@ All styles are contained in `src/styles/` and imported via `import './styles/com
 ```bash
 # Run ESLint (configured in package.json) 
 npm run lint
-# Run unit tests (Jest + React Testing Library) 
+# Run unit tests (Vitest + Testing Library and Node's test runner)
 npm test
 ```
 The project follows the **Airbnb JavaScript style guide** with Prettier auto‑formatting.

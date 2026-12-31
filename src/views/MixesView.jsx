@@ -272,7 +272,8 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
   }, [unwatchedWatchlist, openingKey, runtimeMap]);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     const targets = [];
     if (openingFeature) targets.push(openingFeature);
     for (const item of unwatchedWatchlist.slice(0, 12)) {
@@ -308,14 +309,15 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
         const name = f?.name || f?.title || f?.Name;
         const year = f?.year || f?.Year;
         try {
-          const meta = await fetchMovieMetadataByName(name, year);
+          const meta = await fetchMovieMetadataByName(name, year, { signal });
           return meta?.runtime ? [getFilmKey(f, 0), meta.runtime] : null;
-        } catch {
+        } catch (err) {
+          if (!signal.aborted) console.error('TMDb runtime lookup failed:', err);
           return null;
         }
       })
     ).then((results) => {
-      if (cancelled) return;
+      if (signal.aborted) return;
       const fetched = {};
       for (const entry of results) {
         if (entry) fetched[entry[0]] = entry[1];
@@ -326,7 +328,7 @@ export default function MixesView({ diary, watchlist, onSelectMovie, activeMix: 
     });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [unwatchedWatchlist, openingFeature, runtimeMap]);
 

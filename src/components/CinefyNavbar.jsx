@@ -1,8 +1,9 @@
 // src/components/CinefyNavbar.jsx
 import React, { useState, useEffect, useRef } from 'react';
-import { motion } from 'framer-motion';
+import { MotionConfig, motion } from 'framer-motion';
 import {
   Search,
+  Compass,
   Plus,
   Star,
   Sparkles,
@@ -98,12 +99,18 @@ export default function CinefyNavbar({
 
   useEffect(() => {
     let active = true;
-    fetchWatchProviderRegions().then((list) => {
+    const controller = new AbortController();
+    fetchWatchProviderRegions({ signal: controller.signal }).then((list) => {
       if (active && Array.isArray(list) && list.length > 0) {
         setRegions(list);
       }
+    }).catch((err) => {
+      if (active) console.error('TMDb watch regions request failed:', err);
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -170,20 +177,30 @@ export default function CinefyNavbar({
 
   // Debounced search
   useEffect(() => {
-    if (!searchQuery.trim()) {
+    if (!isSearchOpen || !searchQuery.trim()) {
       setSearchResults([]);
+      setIsSearching(false);
       return;
     }
 
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setIsSearching(true);
-      const results = await searchTMDbMovies(searchQuery);
-      setSearchResults(results);
-      setIsSearching(false);
+      try {
+        const results = await searchTMDbMovies(searchQuery, { signal: controller.signal });
+        if (!controller.signal.aborted) setSearchResults(results);
+      } catch (err) {
+        if (!controller.signal.aborted) console.error('TMDb search request failed:', err);
+      } finally {
+        if (!controller.signal.aborted) setIsSearching(false);
+      }
     }, 250);
 
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery, isSearchOpen, currentTab]);
 
   // Click outside listener
   useEffect(() => {
@@ -203,14 +220,84 @@ export default function CinefyNavbar({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isSearchOpen]);
 
+  useEffect(() => {
+    if (!isSearchOpen) return undefined;
+
+    const previouslyFocusedElement = document.activeElement;
+    searchInputRef.current?.focus();
+    const handleDialogKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setIsSearchOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusableElements = Array.from(
+        searchModalRef.current?.querySelectorAll(
+          'button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])'
+        ) || []
+      ).filter((element) => element.getClientRects().length > 0);
+      if (focusableElements.length === 0) return;
+
+      const first = focusableElements[0];
+      const last = focusableElements[focusableElements.length - 1];
+      const focusIsOutsideDialog = !searchModalRef.current?.contains(document.activeElement);
+      const focusIsOnDialog = document.activeElement === searchModalRef.current;
+      if (event.shiftKey && (document.activeElement === first || focusIsOutsideDialog || focusIsOnDialog)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || focusIsOutsideDialog || focusIsOnDialog)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleDialogKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleDialogKeyDown);
+      if (
+        previouslyFocusedElement instanceof HTMLElement &&
+        previouslyFocusedElement !== document.body
+      ) {
+        previouslyFocusedElement.focus();
+      }
+    };
+  }, [isSearchOpen]);
+
   const navLinks = [
     { id: 'home', label: 'Home', icon: Film },
+    { id: 'discover', label: 'Discover', icon: Compass },
     { id: 'diary', label: 'Diary', icon: Calendar },
     { id: 'watchlist', label: 'Watchlist', icon: Bookmark },
     { id: 'mixes', label: 'Mixes', icon: Disc3 },
     { id: 'analytics', label: 'Analytics', icon: BarChart2 },
     { id: 'rewind', label: 'Rewind', icon: Sparkles }
   ];
+  const handleTabListKeyDown = (event) => {
+    const orientation = event.currentTarget.getAttribute('aria-orientation');
+    const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'));
+    const currentIndex = tabs.indexOf(event.target);
+    if (currentIndex < 0) return;
+
+    let nextIndex = null;
+    if (event.key === 'Home') nextIndex = 0;
+    if (event.key === 'End') nextIndex = tabs.length - 1;
+    if (orientation === 'vertical' && event.key === 'ArrowDown') {
+      nextIndex = (currentIndex + 1) % tabs.length;
+    } else if (orientation === 'vertical' && event.key === 'ArrowUp') {
+      nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    } else if (orientation === 'horizontal' && event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % tabs.length;
+    } else if (orientation === 'horizontal' && event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    }
+
+    if (nextIndex === null) return;
+    event.preventDefault();
+    tabs[nextIndex].focus();
+    tabs[nextIndex].click();
+  };
   const backupAgeDays = lastBackupAt
     ? Math.floor((Date.now() - new Date(lastBackupAt).getTime()) / (1000 * 60 * 60 * 24))
     : Infinity;
@@ -226,7 +313,7 @@ export default function CinefyNavbar({
   const isEnriching = enrichmentProgress && enrichmentProgress.total > 0 && enrichmentProgress.done < enrichmentProgress.total;
 
   const profileMenu = isProfileOpen && (
-              <div className="cf-profile-menu" ref={profileMenuRef}>
+              <div id="cf-profile-menu" className="cf-profile-menu" ref={profileMenuRef} role="region" aria-label="Profile and library settings">
                 <div className="cf-profile-header">
                   <div style={{ fontWeight: '800', fontSize: '14px', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {user?.user_metadata?.full_name || user?.email || (libraryMode === 'demo' ? 'Demo Profile' : 'Guest Curator')}
@@ -654,6 +741,7 @@ export default function CinefyNavbar({
 
 
   return (
+    <MotionConfig reducedMotion="user">
     <>
       <aside className="cf-rail" aria-label="Primary Navigation">
         {/* Top: Cinefy Logo + Search Trigger */}
@@ -707,7 +795,13 @@ export default function CinefyNavbar({
         </div>
 
         {/* Middle: Vertical Icon + Label Nav Items */}
-        <nav className="cf-rail-nav">
+        <nav
+          className="cf-rail-nav"
+          role="tablist"
+          aria-label="Primary views"
+          aria-orientation="vertical"
+          onKeyDown={handleTabListKeyDown}
+        >
           {navLinks.map((link) => {
             const isActive = currentTab === link.id;
             const Icon = link.icon;
@@ -715,10 +809,15 @@ export default function CinefyNavbar({
             return (
               <button
                 key={link.id}
+                id={`cf-desktop-tab-${link.id}`}
                 type="button"
                 className={`cf-rail-item ${isActive ? 'active' : ''}`}
                 onClick={() => setTab(link.id)}
                 aria-label={link.label}
+                role="tab"
+                aria-selected={isActive}
+                aria-controls="main-view-panel"
+                tabIndex={isActive ? 0 : -1}
                 title={link.label}
               >
                 {isActive && (
@@ -744,6 +843,8 @@ export default function CinefyNavbar({
               onClick={() => setIsProfileOpen(!isProfileOpen)}
               title={user ? (user.user_metadata?.full_name || user.email || 'User Profile') : (libraryMode === 'demo' ? 'Demo Profile' : 'Guest Curator')}
               aria-label="User Profile"
+              aria-expanded={isProfileOpen}
+              aria-controls={isProfileOpen ? 'cf-profile-menu' : undefined}
             >
               <div className="cf-avatar">
                 <span>{user?.email ? user.email[0].toUpperCase() : (libraryMode === 'demo' ? 'D' : 'G')}</span>
@@ -756,22 +857,35 @@ export default function CinefyNavbar({
 
       {/* Mobile Bottom Tab Bar (≤768px) */}
       <nav className="cf-mobile-tabs" aria-label="Mobile Navigation">
+        <div
+          className="cf-mobile-tab-list"
+          role="tablist"
+          aria-label="Primary views"
+          aria-orientation="horizontal"
+          onKeyDown={handleTabListKeyDown}
+        >
         {navLinks.map((link) => {
           const isActive = currentTab === link.id;
           const Icon = link.icon;
           return (
             <button
               key={link.id}
+              id={`cf-mobile-tab-${link.id}`}
               type="button"
               className={`cf-mobile-tab ${isActive ? 'active' : ''}`}
               onClick={() => setTab(link.id)}
               aria-label={link.label}
+              role="tab"
+              aria-selected={isActive}
+              aria-controls="main-view-panel"
+              tabIndex={isActive ? 0 : -1}
             >
               <Icon size={19} strokeWidth={isActive ? 2.3 : 1.75} />
               <span>{link.label}</span>
             </button>
           );
         })}
+        </div>
         <button
           type="button"
           className="cf-mobile-tab cf-mobile-tab-log"
@@ -787,6 +901,8 @@ export default function CinefyNavbar({
             className={`cf-mobile-tab cf-mobile-tab-avatar ${isProfileOpen ? 'active' : ''}`}
             onClick={() => setIsProfileOpen(!isProfileOpen)}
             aria-label="User Profile"
+            aria-expanded={isProfileOpen}
+            aria-controls={isProfileOpen ? 'cf-profile-menu' : undefined}
           >
             <div className="cf-avatar cf-avatar-sm">
               <span>{user?.email ? user.email[0].toUpperCase() : (libraryMode === 'demo' ? 'D' : 'G')}</span>
@@ -799,7 +915,14 @@ export default function CinefyNavbar({
       {/* Cmd+K Global Search Modal */}
       {isSearchOpen && (
         <div className="cf-search-modal-backdrop">
-          <div className="cf-search-modal" ref={searchModalRef}>
+          <div
+            className="cf-search-modal"
+            ref={searchModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Search films"
+            tabIndex={-1}
+          >
             <div className="cf-search-modal-input-row">
               <Search size={16} className="cf-search-modal-icon" />
               <input
@@ -807,6 +930,7 @@ export default function CinefyNavbar({
                 type="text"
                 placeholder="Search TMDb films... (⌘K)"
                 className="cf-search-modal-input"
+                aria-label="Search TMDb films"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -829,9 +953,12 @@ export default function CinefyNavbar({
                 <div className="cf-search-empty">No films found for "{searchQuery}"</div>
               ) : (
                 searchResults.map((movie) => (
-                  <div
+                  <button
+                    type="button"
                     key={movie.id}
                     className="cf-search-result-item"
+                    aria-label={`Open ${movie.title}${movie.year ? ` (${movie.year})` : ''}`}
+                    style={{ width: '100%', border: 0, background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left' }}
                     onClick={() => {
                       onSelectMovie({
                         id: movie.id,
@@ -869,7 +996,7 @@ export default function CinefyNavbar({
                         )}
                       </div>
                     </div>
-                  </div>
+                  </button>
                 ))
               )}
             </div>
@@ -877,5 +1004,6 @@ export default function CinefyNavbar({
         </div>
       )}
     </>
+    </MotionConfig>
   );
 }

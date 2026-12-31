@@ -1,9 +1,11 @@
 // src/components/MovieCard.jsx
 import React from 'react';
 import { Star } from 'lucide-react';
-import PosterImage from './PosterImage';
+import { CardAction, MetadataSlot, PosterFrame } from './CardPrimitives';
 
-export default function MovieCard({ movie, onSelect, badge = null, className = '' }) {
+export { MovieCardSkeleton } from './CardPrimitives';
+
+function MovieCard({ movie, onSelect, badge = null, className = '' }) {
   if (!movie) return null;
 
   const posterUrl = movie.poster || movie.Poster || movie.posterUrl || null;
@@ -14,33 +16,32 @@ export default function MovieCard({ movie, onSelect, badge = null, className = '
     ? filmDirector.split(',')[0].trim()
     : null;
   const ratingVal = movie.rating || movie.Rating;
+  const accessibleLabel = [
+    filmName,
+    filmYear,
+    directorName && `Directed by ${directorName}`,
+    ratingVal && `${Number(ratingVal).toFixed(1)} out of 5 stars`,
+    (typeof badge === 'string' || typeof badge === 'number') && badge
+  ].filter(Boolean).join(', ');
 
   return (
     <div
       className={`media-card ${className}`}
-      onClick={() => onSelect && onSelect(movie)}
       title={`${filmName} (${filmYear})`}
     >
-      <div className="poster-wrapper">
-        <PosterImage
-          src={posterUrl}
-          name={filmName}
-          year={filmYear}
-          className="poster-img"
-        />
+      <PosterFrame
+        src={posterUrl}
+        name={filmName}
+        year={filmYear}
+        badge={badge}
+        aria-hidden={onSelect ? 'true' : undefined}
+      />
 
-        {/* Custom Frosted Badge (e.g. Watch Date or Rank) */}
-        {badge && (
-          <div className="card-badge">
-            {badge}
-          </div>
-        )}
-      </div>
-
-      <div className="card-text-container">
-        <div className="card-title">
-          {filmName}
-        </div>
+      <MetadataSlot
+        className="card-text-container"
+        aria-hidden={onSelect ? 'true' : undefined}
+      >
+        <div className="card-title">{filmName}</div>
 
         <div className="card-meta">
           <span className="card-meta-text">
@@ -54,7 +55,17 @@ export default function MovieCard({ movie, onSelect, badge = null, className = '
             </div>
           )}
         </div>
-      </div>
+      </MetadataSlot>
+
+      {onSelect && (
+        <CardAction
+          className="media-card-action"
+          onClick={() => onSelect(movie)}
+          label={`Open ${accessibleLabel}`}
+        />
+      )}
     </div>
   );
 }
+
+export default React.memo(MovieCard);

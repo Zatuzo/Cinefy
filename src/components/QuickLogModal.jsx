@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { markActiveSlotCompletedByFilm } from '../services/rotationService';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { 
   X, 
   Search, 
@@ -241,24 +241,40 @@ function CinemaExplorerView({ navItem, onSelectFilm, diary = [] }) {
   const [data, setData] = useState({ person: null, movies: [], loading: true });
 
   useEffect(() => {
-    let isMounted = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     setData({ person: null, movies: [], loading: true });
 
     if (navItem.type === 'person') {
-      fetchPersonFilmography(navItem.name, navItem.role).then(res => {
-        if (isMounted) setData({ person: res.person, movies: res.movies || [], loading: false });
+      fetchPersonFilmography(navItem.name, navItem.role, { signal }).then(res => {
+        if (!signal.aborted) setData({ person: res.person, movies: res.movies || [], loading: false });
+      }).catch(err => {
+        if (!signal.aborted) {
+          console.error('TMDb filmography request failed:', err);
+          setData({ person: null, movies: [], loading: false });
+        }
       });
     } else if (navItem.type === 'year') {
-      fetchMoviesByYear(navItem.year).then(res => {
-        if (isMounted) setData({ person: null, movies: res || [], loading: false });
+      fetchMoviesByYear(navItem.year, { signal }).then(res => {
+        if (!signal.aborted) setData({ person: null, movies: res || [], loading: false });
+      }).catch(err => {
+        if (!signal.aborted) {
+          console.error('TMDb year collection request failed:', err);
+          setData({ person: null, movies: [], loading: false });
+        }
       });
     } else if (navItem.type === 'genre') {
-      fetchMoviesByGenreName(navItem.genre).then(res => {
-        if (isMounted) setData({ person: null, movies: res || [], loading: false });
+      fetchMoviesByGenreName(navItem.genre, { signal }).then(res => {
+        if (!signal.aborted) setData({ person: null, movies: res || [], loading: false });
+      }).catch(err => {
+        if (!signal.aborted) {
+          console.error('TMDb genre collection request failed:', err);
+          setData({ person: null, movies: [], loading: false });
+        }
       });
     }
 
-    return () => { isMounted = false; };
+    return () => controller.abort();
   }, [navItem]);
 
   const { person, movies, loading } = data;
@@ -515,6 +531,7 @@ function CinemaExplorerView({ navItem, onSelectFilm, diary = [] }) {
 export default function QuickLogModal({
   initialMovie = null,
   isOpen,
+  returnFocusRef = null,
   onClose,
   onSaveFilm,
   onDeleteFilm,
@@ -572,6 +589,12 @@ export default function QuickLogModal({
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [confirmDeleteLogId, setConfirmDeleteLogId] = useState(null);
   const [deleteSuccess, setDeleteSuccess] = useState(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const selectedPersonRef = useRef(selectedPerson);
+  selectedPersonRef.current = selectedPerson;
+  const personTriggerRef = useRef(null);
+  const personDrawerCloseRef = useRef(null);
 
   // Auto-clear inline delete confirmation
   useEffect(() => {
@@ -655,7 +678,7 @@ export default function QuickLogModal({
 
   // Fetch enriched TMDb metadata (backdrop, tagline, cast, TMDb rating, runtime)
   useEffect(() => {
-    if (!selectedMovie) {
+    if (!isOpen || !selectedMovie) {
       setEnrichedData(null);
       setRichDetails(null);
       setShowTrailer(false);
@@ -670,39 +693,45 @@ export default function QuickLogModal({
     const year = selectedMovie.year || selectedMovie.Year;
     const directTmdbId = selectedMovie.tmdbId || selectedMovie.id;
 
-    let isMounted = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     if (directTmdbId) {
-      fetchRichMovieDetails(directTmdbId).then(rich => {
-        if (isMounted && rich) setRichDetails(rich);
+      fetchRichMovieDetails(directTmdbId, undefined, { signal }).then(rich => {
+        if (!signal.aborted && rich) setRichDetails(rich);
       }).catch(() => {});
     }
 
-    fetchMovieMetadataByName(title, year).then(meta => {
-      if (isMounted && meta) {
+    fetchMovieMetadataByName(title, year, { signal }).then(meta => {
+      if (!signal.aborted && meta) {
         setEnrichedData(meta);
         const tmdbId = meta.tmdbId || directTmdbId;
         if (tmdbId && !directTmdbId) {
-          fetchRichMovieDetails(tmdbId).then(rich => {
-            if (isMounted && rich) setRichDetails(rich);
+          fetchRichMovieDetails(tmdbId, undefined, { signal }).then(rich => {
+            if (!signal.aborted && rich) setRichDetails(rich);
           }).catch(() => {});
         }
-        fetchSimilarMovies(tmdbId, title, year).then(sim => {
-          if (isMounted) setSimilarMovies(sim || []);
+        fetchSimilarMovies(tmdbId, title, year, { signal }).then(sim => {
+          if (!signal.aborted) setSimilarMovies(sim || []);
+        }).catch(err => {
+          if (!signal.aborted) console.error('TMDb recommendations request failed:', err);
         });
       }
     }).catch(() => {});
 
-    return () => { isMounted = false; };
-  }, [selectedMovie]);
+    return () => controller.abort();
+  }, [selectedMovie, isOpen]);
 
   // Navigation handlers
   const handlePushFilm = (movie) => {
+    modalRef.current?.focus();
     setSelectedPerson(null);
     setNavStack(prev => [...prev, { type: 'film', data: movie }]);
   };
 
   const handleTogglePersonDrawer = (name, role = 'Actor', id = null) => {
     if (!name || name === 'Director' || name === 'Unknown Director') return;
+    const isClosing = selectedPersonRef.current?.name === name && selectedPersonRef.current?.role === role;
+    if (!isClosing) personTriggerRef.current = document.activeElement;
     setSelectedPerson(prev => (prev?.name === name && prev?.role === role ? null : { id, name, role }));
     if (role === 'Director') {
       setContentTab('cast');
@@ -760,26 +789,80 @@ export default function QuickLogModal({
     setIsReviewOpen(true);
   };
 
-  // Lock body scroll and handle Escape key
+  // Lock body scroll while the dialog is open.
   useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
     if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "auto";
+      document.body.style.overflow = 'hidden';
     }
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isOpen]);
 
-    const onKeyDown = (event) => {
-      if (event.key === "Escape") {
-        onClose();
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const previouslyFocusedElement =
+      returnFocusRef?.current instanceof HTMLElement && returnFocusRef.current.isConnected
+        ? returnFocusRef.current
+        : document.activeElement;
+    modalRef.current?.focus();
+    const handleDialogKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (selectedPersonRef.current) {
+          setSelectedPerson(null);
+        } else {
+          onCloseRef.current();
+        }
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusableElements = Array.from(
+        modalRef.current?.querySelectorAll(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), iframe, a[href], [tabindex]:not([tabindex="-1"])'
+        ) || []
+      ).filter((element) => element.getClientRects().length > 0);
+      if (focusableElements.length === 0) {
+        event.preventDefault();
+        modalRef.current?.focus();
+        return;
+      }
+
+      const first = focusableElements[0];
+      const last = focusableElements[focusableElements.length - 1];
+      const focusIsOutsideDialog = !modalRef.current?.contains(document.activeElement);
+      const focusIsOnDialog = document.activeElement === modalRef.current;
+      if (event.shiftKey && (document.activeElement === first || focusIsOutsideDialog || focusIsOnDialog)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || focusIsOutsideDialog || focusIsOnDialog)) {
+        event.preventDefault();
+        first.focus();
       }
     };
 
-    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener('keydown', handleDialogKeyDown);
     return () => {
-      document.body.style.overflow = "auto";
-      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener('keydown', handleDialogKeyDown);
+      if (
+        previouslyFocusedElement instanceof HTMLElement &&
+        previouslyFocusedElement !== document.body
+      ) {
+        previouslyFocusedElement.focus();
+      }
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, returnFocusRef]);
+
+  useEffect(() => {
+    if (selectedPerson) {
+      personDrawerCloseRef.current?.focus();
+    } else if (personTriggerRef.current instanceof HTMLElement && personTriggerRef.current.isConnected) {
+      personTriggerRef.current.focus();
+    }
+  }, [selectedPerson]);
 
   useOutsideClick(modalRef, () => {
     if (isOpen) onClose();
@@ -787,20 +870,30 @@ export default function QuickLogModal({
 
   // Debounced TMDb search
   useEffect(() => {
-    if (!query.trim()) {
+    if (!isOpen || !query.trim()) {
       setSearchResults([]);
+      setIsSearching(false);
       return;
     }
 
+    const controller = new AbortController();
     const t = setTimeout(async () => {
       setIsSearching(true);
-      const res = await searchTMDbMovies(query);
-      setSearchResults(res);
-      setIsSearching(false);
+      try {
+        const res = await searchTMDbMovies(query, { signal: controller.signal });
+        if (!controller.signal.aborted) setSearchResults(res);
+      } catch (err) {
+        if (!controller.signal.aborted) console.error('TMDb search request failed:', err);
+      } finally {
+        if (!controller.signal.aborted) setIsSearching(false);
+      }
     }, 250);
 
-    return () => clearTimeout(t);
-  }, [query]);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
+  }, [query, isOpen]);
 
   // Handle Save / Update Log
   const handleSubmit = (e) => {
@@ -921,23 +1014,27 @@ export default function QuickLogModal({
       setIsLoadingPersonCredits(false);
       return;
     }
-    let isMounted = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     setIsLoadingPersonCredits(true);
     const fetchCredits = selectedPerson.id
-      ? fetchPersonFilmography(selectedPerson.id)
-      : fetchPersonFilmography(selectedPerson.name, selectedPerson.role).then(res => res?.movies || []);
+      ? fetchPersonFilmography(selectedPerson.id, '', { signal })
+      : fetchPersonFilmography(selectedPerson.name, selectedPerson.role, { signal }).then(res => res?.movies || []);
 
     fetchCredits
       .then(movies => {
-        if (isMounted) {
+        if (!signal.aborted) {
           setPersonCreditFilms(Array.isArray(movies) ? movies : []);
           setIsLoadingPersonCredits(false);
         }
       })
-      .catch(() => {
-        if (isMounted) setIsLoadingPersonCredits(false);
+      .catch(err => {
+        if (!signal.aborted) {
+          console.error('TMDb person credits request failed:', err);
+          setIsLoadingPersonCredits(false);
+        }
       });
-    return () => { isMounted = false; };
+    return () => controller.abort();
   }, [selectedPerson]);
 
   const personLibraryMatches = useMemo(() => {
@@ -1117,6 +1214,7 @@ export default function QuickLogModal({
   }, [isPlaying, filmTmdbId, filmTitle, filmPoster, filmYear, selectedMovie, movieLogs.length]);
 
   return createPortal(
+    <MotionConfig reducedMotion="user">
     <AnimatePresence>
       {isOpen && (
         <div 
@@ -1162,6 +1260,10 @@ export default function QuickLogModal({
           {/* 2. Letterboxd Film Dossier & Explorer Modal */}
           <motion.div
             ref={modalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedMovie ? `${filmTitle || 'Film'} details and screening log` : 'Find Film Dossier'}
+            tabIndex={-1}
             initial={{ opacity: 0, scale: 0.94, y: 18 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.94, y: 18 }}
@@ -1227,10 +1329,12 @@ export default function QuickLogModal({
 
               {/* Right Side: Close Button */}
               <button
+                type="button"
                 onClick={onClose}
+                aria-label="Close film dialog"
                 style={{
-                  width: '32px',
-                  height: '32px',
+                  width: '44px',
+                  height: '44px',
                   borderRadius: '50%',
                   background: 'rgba(255, 255, 255, 0.06)',
                   border: '1px solid rgba(255, 255, 255, 0.12)',
@@ -1753,6 +1857,8 @@ export default function QuickLogModal({
                               <button
                                 type="button"
                                 onClick={() => handleTogglePersonDrawer(filmDirector.split(',')[0].trim(), 'Director', filmDirectorId)}
+                                aria-expanded={selectedPerson?.name === filmDirector.split(',')[0].trim()}
+                                aria-controls={selectedPerson?.name === filmDirector.split(',')[0].trim() ? 'person-filmography-drawer' : undefined}
                                 style={{
                                   background: 'transparent',
                                   border: 'none',
@@ -1885,6 +1991,8 @@ export default function QuickLogModal({
                                     type="button"
                                     className={`cast-portrait-card ${selectedPerson?.name === actorName ? 'active' : ''}`}
                                     onClick={() => handleTogglePersonDrawer(actorName, 'Actor', typeof actor === 'object' ? actor.id : null)}
+                                    aria-expanded={selectedPerson?.name === actorName}
+                                    aria-controls={selectedPerson?.name === actorName ? 'person-filmography-drawer' : undefined}
                                     title={characterName ? `${actorName} as ${characterName}` : actorName}
                                   >
                                     <div className="cast-portrait-avatar">
@@ -2598,13 +2706,19 @@ export default function QuickLogModal({
 
                     {/* Full-Width Cast & Director Filmography Drawer */}
                     {contentTab === 'cast' && selectedPerson && (
-                      <div className="person-mini-drawer">
+                      <div
+                        id="person-filmography-drawer"
+                        className="person-mini-drawer"
+                        role="region"
+                        aria-label={`${selectedPerson.name} filmography`}
+                      >
                         <div className="person-mini-drawer-header">
                           <div className="person-mini-drawer-title">
                             <span>{selectedPerson.name}</span>
                             <span className="person-mini-drawer-role">{selectedPerson.role}</span>
                           </div>
                           <button
+                            ref={personDrawerCloseRef}
                             type="button"
                             className="person-mini-drawer-close"
                             onClick={() => setSelectedPerson(null)}
@@ -2732,7 +2846,8 @@ export default function QuickLogModal({
           </motion.div>
         </div>
       )}
-    </AnimatePresence>,
+    </AnimatePresence>
+    </MotionConfig>,
     document.body
   );
 }

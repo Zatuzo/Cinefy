@@ -5,16 +5,26 @@ import { fetchMovieMetadataByName, getCachedPosterUrl } from '../services/tmdb';
 
 function optimizePosterUrl(url) {
   if (!url || typeof url !== 'string') return url;
-  // Normalize any TMDB poster size variant to w342 (posters never need larger)
   return url.replace(/(image\.tmdb\.org\/t\/p\/)(?!w342\/)[^/]+\//, '$1w342/');
 }
-export default function PosterImage({ src, name, year, className = "poster-img", style = {}, priority = false }) {
+
+function getResponsivePosterSources(url) {
+  if (!url?.includes('image.tmdb.org/t/p/w342/')) return undefined;
+  return [92, 185, 342, 500]
+    .map((width) => `${url.replace('/t/p/w342/', `/t/p/w${width}/`)} ${width}w`)
+    .join(', ');
+}
+
+function PosterImage({ src, name, year, className = "poster-img", style = {}, priority = false }) {
   const [imgSrc, setImgSrc] = useState(() => optimizePosterUrl(src) || optimizePosterUrl(getCachedPosterUrl(name, year)));
   const [hasError, setHasError] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const imgRef = useRef(null);
+  const metadataRequestRef = useRef(null);
 
   useEffect(() => {
+    metadataRequestRef.current?.abort();
+    metadataRequestRef.current = null;
     const initial = optimizePosterUrl(src) || optimizePosterUrl(getCachedPosterUrl(name, year));
     setImgSrc(initial);
     setHasError(false);
@@ -22,13 +32,26 @@ export default function PosterImage({ src, name, year, className = "poster-img",
 
     // If no initial src or cached poster, attempt fast metadata lookup
     if (!initial && name) {
-      fetchMovieMetadataByName(name, year).then(meta => {
-        if (meta && meta.poster) {
+      const controller = new AbortController();
+      metadataRequestRef.current = controller;
+      fetchMovieMetadataByName(name, year, { signal: controller.signal }).then(meta => {
+        if (!controller.signal.aborted && meta && meta.poster) {
           setImgSrc(optimizePosterUrl(meta.poster));
         }
-      }).catch(() => {});
+      }).catch(err => {
+        if (!controller.signal.aborted) console.error('TMDb poster metadata request failed:', err);
+      }).finally(() => {
+        if (metadataRequestRef.current === controller) metadataRequestRef.current = null;
+      });
     }
+
+    return () => {
+      metadataRequestRef.current?.abort();
+      metadataRequestRef.current = null;
+    };
   }, [src, name, year]);
+
+  const srcSet = getResponsivePosterSources(imgSrc);
 
   // Check if image is already cached/completed in browser memory
   useEffect(() => {
@@ -82,9 +105,13 @@ export default function PosterImage({ src, name, year, className = "poster-img",
       <img
         ref={imgRef}
         src={imgSrc}
+        srcSet={srcSet}
+        sizes="(max-width: 480px) 42vw, (max-width: 900px) 28vw, 190px"
         alt={name || 'Movie Poster'}
         className={className}
-        loading="lazy"
+        width="342"
+        height="513"
+        loading={priority ? 'eager' : 'lazy'}
         decoding="async"
         fetchPriority={priority ? 'high' : 'auto'}
         onLoad={() => setIsLoaded(true)}
@@ -96,14 +123,25 @@ export default function PosterImage({ src, name, year, className = "poster-img",
               setHasError(true);
               return;
             }
-            fetchMovieMetadataByName(name, year).then(meta => {
+            metadataRequestRef.current?.abort();
+            const controller = new AbortController();
+            metadataRequestRef.current = controller;
+            fetchMovieMetadataByName(name, year, { signal: controller.signal }).then(meta => {
+              if (controller.signal.aborted) return;
               const optimized = optimizePosterUrl(meta?.poster);
               if (optimized && optimized !== imgSrc) {
                 setImgSrc(optimized);
               } else {
                 setHasError(true);
               }
-            }).catch(() => setHasError(true));
+            }).catch(err => {
+              if (!controller.signal.aborted) {
+                console.error('TMDb poster metadata request failed:', err);
+                setHasError(true);
+              }
+            }).finally(() => {
+              if (metadataRequestRef.current === controller) metadataRequestRef.current = null;
+            });
           } else {
             setHasError(true);
           }
@@ -121,3 +159,5 @@ export default function PosterImage({ src, name, year, className = "poster-img",
     </div>
   );
 }
+
+export default React.memo(PosterImage);

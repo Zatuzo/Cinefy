@@ -50,7 +50,7 @@ function ScrollableRail({ children }) {
     const scrollAmount = 600; // Scroll ~3-4 cards
     railRef.current.scrollBy({
       left: direction === 'left' ? -scrollAmount : scrollAmount,
-      behavior: 'smooth'
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
     });
   };
 
@@ -112,6 +112,7 @@ function RailExpandCard({
 }) {
   const [meta, setMeta] = useState(null);
   const hoverTimerRef = useRef(null);
+  const metadataRequestRef = useRef(null);
 
   const title = movie.title || movie.name || movie.Name || 'Untitled';
   const year = movie.year || movie.Year || (movie.release_date ? parseInt(movie.release_date.split('-')[0], 10) : null);
@@ -135,6 +136,7 @@ function RailExpandCard({
   useEffect(() => {
     return () => {
       if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+      metadataRequestRef.current?.abort();
     };
   }, []);
 
@@ -145,14 +147,18 @@ function RailExpandCard({
     if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
     hoverTimerRef.current = setTimeout(async () => {
       if (!meta && (!runtimeVal || !primaryGenre)) {
+        const controller = new AbortController();
+        metadataRequestRef.current = controller;
         try {
           const tmdbId = movie.tmdbId || movie.id;
           const fetched = tmdbId && Number.isFinite(Number(tmdbId))
-            ? await fetchMovieDetailsById(Number(tmdbId))
-            : await fetchMovieMetadataByName(title, year);
-          if (fetched) setMeta(fetched);
+            ? await fetchMovieDetailsById(Number(tmdbId), { signal: controller.signal })
+            : await fetchMovieMetadataByName(title, year, { signal: controller.signal });
+          if (!controller.signal.aborted && fetched) setMeta(fetched);
         } catch {
           // ignore metadata fetch errors
+        } finally {
+          if (metadataRequestRef.current === controller) metadataRequestRef.current = null;
         }
       }
     }, 250);
@@ -163,6 +169,8 @@ function RailExpandCard({
       clearTimeout(hoverTimerRef.current);
       hoverTimerRef.current = null;
     }
+    metadataRequestRef.current?.abort();
+    metadataRequestRef.current = null;
   };
 
   const buildPayload = (autoPlay = false) => ({
@@ -312,16 +320,16 @@ export default function HomeView({
     const name = dailyFilm.name || dailyFilm.Name || dailyFilm.title;
     const year = dailyFilm.year || dailyFilm.Year;
     if (name) {
-      let isMounted = true;
-      fetchMovieMetadataByName(name, year).then(meta => {
-        if (isMounted && meta) {
+      const controller = new AbortController();
+      fetchMovieMetadataByName(name, year, { signal: controller.signal }).then(meta => {
+        if (!controller.signal.aborted && meta) {
           setSpotlightMeta(meta);
           if (meta.backdrop) {
             setDailyBackdrop(meta.backdrop);
           }
         }
       }).catch(() => {});
-      return () => { isMounted = false; };
+      return () => controller.abort();
     }
   }, [dailyFilm]);
 

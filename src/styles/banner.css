@@ -3,24 +3,24 @@
 .cf-hero-banner {
   background: linear-gradient(180deg, #0d121c 0%, #0a0d14 100%);
   border-bottom: 1px solid var(--border-subtle);
-  padding: 18px 0;
+  padding: var(--space-4-5) 0;
 }
 
 .cf-banner-inner {
   max-width: 1680px;
   width: 100%;
   margin: 0 auto;
-  padding: 0 36px;
+  padding: 0 var(--space-9);
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 20px;
+  gap: var(--space-5);
 }
 
 @media (max-width: 768px) {
   .cf-banner-inner {
-    padding: 0 16px;
+    padding: 0 var(--space-4);
   }
 }
 
@@ -28,18 +28,18 @@
 .cf-banner-left {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0-5);
 }
 
 .cf-welcome-headline {
   font-size: 22px;
   font-weight: 800;
-  color: #ffffff;
+  color: var(--text-primary);
   letter-spacing: -0.01em;
 }
 
 .cf-user-name {
-  color: #ffffff;
+  color: var(--text-primary);
   font-weight: 900;
 }
 
@@ -53,10 +53,10 @@
 .cf-daily-pick-card {
   display: flex;
   align-items: center;
-  gap: 12px;
-  background: #141a24;
+  gap: var(--space-3);
+  background: var(--bg-popover);
   border: 1px solid var(--border-subtle);
-  padding: 8px 12px 8px 8px;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-2);
   border-radius: var(--radius-md);
   cursor: pointer;
   transition: all var(--transition-fast);
@@ -74,10 +74,10 @@
 .cf-daily-thumb-wrap {
   width: 42px;
   height: 60px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
   flex-shrink: 0;
-  background: #0a0d14;
+  background: var(--bg-inset);
 }
 
 .cf-daily-thumb {
@@ -100,13 +100,13 @@
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--accent-ruby);
-  margin-bottom: 2px;
+  margin-bottom: var(--space-0-5);
 }
 
 .cf-daily-title {
   font-size: 14px;
   font-weight: 800;
-  color: #ffffff;
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -117,8 +117,8 @@
   color: var(--text-muted);
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 2px;
+  gap: var(--space-1-5);
+  margin-top: var(--space-0-5);
 }
 
 .cf-daily-director, .cf-daily-genre {
@@ -129,7 +129,7 @@
 
 /* Interactive Shuffle Button */
 .cf-daily-shuffle-btn {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-quiet);
   border: 1px solid var(--border-subtle);
   color: var(--text-muted);
   width: 34px;
@@ -141,12 +141,12 @@
   cursor: pointer;
   transition: all var(--transition-fast);
   flex-shrink: 0;
-  margin-left: 4px;
+  margin-left: var(--space-1);
 }
 
 .cf-daily-shuffle-btn:hover {
-  background: rgba(251, 54, 64, 0.18);
+  background: var(--accent-ruby-surface-hover);
   border-color: var(--accent-ruby);
-  color: #ffffff;
+  color: var(--text-primary);
   transform: rotate(45deg);
 }

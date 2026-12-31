@@ -10,12 +10,18 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [statusMsg, setStatusMsg] = useState('');
+  const [importIssues, setImportIssues] = useState([]);
   const [importedSummary, setImportedSummary] = useState(null);
 
   const [importMode, setImportMode] = useState('merge'); // 'merge' | 'replace'
   const [hasExistingLibrary, setHasExistingLibrary] = useState(false);
   const [previewData, setPreviewData] = useState(null);
   const existingLibraryRef = useRef({ diary: [], watchedOnly: [], watchlist: [] });
+  const dialogRef = useRef(null);
+  const closeButtonRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   // Load the existing library (IndexedDB first, localStorage fallback) to enable merge mode
   useEffect(() => {
@@ -53,21 +59,80 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
     return () => { active = false; };
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const previouslyFocusedElement = document.activeElement;
+    closeButtonRef.current?.focus();
+
+    const handleDialogKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+
+      if (event.key !== 'Tab') return;
+
+      const dialog = dialogRef.current;
+      const focusableElements = Array.from(
+        dialog?.querySelectorAll(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+        ) || []
+      ).filter((element) => element.getClientRects().length > 0);
+
+      if (focusableElements.length === 0) {
+        event.preventDefault();
+        dialog?.focus();
+        return;
+      }
+
+      const first = focusableElements[0];
+      const last = focusableElements[focusableElements.length - 1];
+      const focusIsOutsideDialog = !dialog.contains(document.activeElement);
+
+      const focusIsOnDialog = document.activeElement === dialog;
+      if (event.shiftKey && (document.activeElement === first || focusIsOutsideDialog || focusIsOnDialog)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || focusIsOutsideDialog || focusIsOnDialog)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleDialogKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleDialogKeyDown);
+      if (
+        previouslyFocusedElement instanceof HTMLElement &&
+        previouslyFocusedElement !== document.body
+      ) {
+        previouslyFocusedElement.focus();
+      }
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const handleFiles = async (files) => {
     if (!files || files.length === 0) return;
     setIsProcessing(true);
     setStatusMsg('Parsing Letterboxd export CSVs...');
+    setProgress(0);
+    setImportIssues([]);
     setImportedSummary(null);
     setPreviewData(null);
 
     try {
       const merging = importMode === 'merge' && hasExistingLibrary;
       const existing = merging ? existingLibraryRef.current : null;
-      const { diary, watchedOnly, watchlist, profile, stats } = await processLetterboxdFiles(files, (pct) => {
-        setProgress(pct);
+      const { diary, watchedOnly, watchlist, profile, stats, importIssues: issues = [] } =
+        await processLetterboxdFiles(files, (progressState) => {
+          setProgress(progressState.percent);
+          setStatusMsg(progressState.status);
       }, existing);
+      setImportIssues(issues);
 
       if (merging) {
         const mergedDiary = [...existing.diary, ...diary];
@@ -123,6 +188,12 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
     } catch (err) {
       console.error(err);
       setStatusMsg('Error reading files. Please select a valid Letterboxd .zip or .csv export.');
+      setImportIssues([{
+        type: 'read',
+        file: 'Selected files',
+        line: null,
+        message: err instanceof Error ? err.message : 'The selected files could not be read.'
+      }]);
       setIsProcessing(false);
     }
   };
@@ -167,7 +238,16 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ width: 'min(540px, 92vw)' }}>
+      <div
+        ref={dialogRef}
+        className="modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="upload-modal-title"
+        tabIndex="-1"
+        onClick={(e) => e.stopPropagation()}
+        style={{ width: 'min(540px, 92vw)' }}
+      >
         {/* Modal Header */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -183,11 +263,16 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
             }}>
               <FileSpreadsheet size={16} />
             </div>
-            <h2 style={{ fontSize: '18px', fontWeight: '800', color: '#ffffff' }}>Import Letterboxd Data</h2>
+            <h2 id="upload-modal-title" style={{ fontSize: '18px', fontWeight: '800', color: '#ffffff' }}>
+              Import Letterboxd Data
+            </h2>
           </div>
           <button
+            ref={closeButtonRef}
+            type="button"
             onClick={onClose}
-            style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '4px' }}
+            aria-label="Close import dialog"
+            style={{ width: '44px', height: '44px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', border: 'none', borderRadius: '6px', color: 'var(--text-muted)', cursor: 'pointer', padding: '4px' }}
           >
             <X size={18} />
           </button>
@@ -258,7 +343,18 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
         )}
 
         {/* Drag & Drop Area */}
-        <div
+        <input
+          ref={fileInputRef}
+          id="file-upload-input"
+          type="file"
+          multiple
+          accept=".csv,.zip"
+          style={{ display: 'none' }}
+          onChange={(e) => handleFiles(Array.from(e.target.files))}
+        />
+
+        <button
+          type="button"
           style={{
             border: `2px dashed ${dragActive ? 'var(--accent-ruby)' : 'var(--border-hover)'}`,
             borderRadius: 'var(--radius-md)',
@@ -267,23 +363,22 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
             background: dragActive ? 'rgba(251, 54, 64, 0.08)' : '#0e141e',
             transition: 'all var(--transition-fast)',
             cursor: 'pointer',
-            marginBottom: '18px'
+            marginBottom: '18px',
+            width: '100%',
+            color: 'inherit',
+            fontFamily: 'inherit',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center'
           }}
           onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
           onDragLeave={() => setDragActive(false)}
           onDrop={handleDrop}
-          onClick={() => document.getElementById('file-upload-input').click()}
+          onClick={() => fileInputRef.current?.click()}
+          aria-label="Choose Letterboxd ZIP or CSV files"
+          aria-describedby="file-upload-hint"
         >
-          <input
-            id="file-upload-input"
-            type="file"
-            multiple
-            accept=".csv,.zip"
-            style={{ display: 'none' }}
-            onChange={(e) => handleFiles(Array.from(e.target.files))}
-          />
-
-          <div style={{
+          <span style={{
             width: '48px',
             height: '48px',
             borderRadius: '50%',
@@ -295,41 +390,104 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
             marginBottom: '12px'
           }}>
             <Upload size={22} />
-          </div>
+          </span>
 
-          <div style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff', marginBottom: '4px' }}>
+          <span style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff', marginBottom: '4px' }}>
             Click or drag & drop Letterboxd .zip or .csv files
-          </div>
-          <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+          </span>
+          <span id="file-upload-hint" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
             Drop your exported <b>.zip</b> directly, or select individual CSVs
-          </div>
-        </div>
+          </span>
+        </button>
 
         {/* Progress Bar */}
         {isProcessing && (
-          <div style={{ marginBottom: '16px' }}>
+          <div style={{ marginBottom: '16px' }} role="status" aria-live="polite" aria-atomic="false">
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '6px' }}>
               <span>{statusMsg}</span>
-              {progress > 0 && <span>{progress}%</span>}
+              {progress > 0 && <span aria-hidden="true">{progress}%</span>}
             </div>
-            <div style={{ width: '100%', height: '5px', background: '#1e2838', borderRadius: '3px', overflow: 'hidden' }}>
-              <div style={{ width: progress > 0 ? `${progress}%` : '100%', height: '100%', background: 'var(--accent-ruby)', transition: 'width 0.15s ease' }} />
+            <div
+              role="progressbar"
+              aria-label="Import progress"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow={progress}
+              style={{ width: '100%', height: '5px', background: '#1e2838', borderRadius: '3px', overflow: 'hidden' }}
+            >
+              <div
+                aria-hidden="true"
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  background: 'var(--accent-ruby)',
+                  transform: `scaleX(${progress > 0 ? progress / 100 : 1})`,
+                  transformOrigin: 'left center',
+                  transition: 'transform 0.15s ease'
+                }}
+              />
             </div>
+          </div>
+        )}
+
+        {importIssues.length > 0 && (
+          <div
+            role="alert"
+            aria-live="assertive"
+            style={{
+              maxHeight: '150px',
+              overflowY: 'auto',
+              marginBottom: '16px',
+              padding: '10px 12px',
+              border: '1px solid rgba(248, 113, 113, 0.35)',
+              borderRadius: 'var(--radius-sm)',
+              background: 'rgba(127, 29, 29, 0.16)',
+              color: '#fecaca',
+              fontSize: '12px',
+              lineHeight: 1.5
+            }}
+          >
+            <div style={{ fontWeight: 700, marginBottom: '4px' }}>
+              {importIssues.length} import issue{importIssues.length === 1 ? '' : 's'}
+            </div>
+            <ul style={{ margin: 0, paddingLeft: '18px' }}>
+              {importIssues.map((issue, index) => (
+                <li key={`${issue.file}-${issue.line}-${issue.type}-${index}`}>
+                  <b>{issue.file}{issue.line ? `:${issue.line}` : ''}</b>: {issue.message}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {!isProcessing && !previewData && !importedSummary && statusMsg && (
+          <div
+            className="upload-status-message"
+            role={statusMsg.startsWith('Error') || statusMsg.startsWith('No valid') ? 'alert' : 'status'}
+            aria-live={statusMsg.startsWith('Error') || statusMsg.startsWith('No valid') ? 'assertive' : 'polite'}
+            aria-atomic="true"
+          >
+            {statusMsg}
           </div>
         )}
 
         {/* Dry-run Preview Banner */}
         {previewData && (
-          <div style={{
-            background: 'rgba(59, 130, 246, 0.1)',
-            border: '1px solid rgba(59, 130, 246, 0.35)',
-            borderRadius: 'var(--radius-sm)',
-            padding: '12px 14px',
-            marginBottom: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px'
-          }}>
+          <div
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            style={{
+              background: 'rgba(59, 130, 246, 0.1)',
+              border: '1px solid rgba(59, 130, 246, 0.35)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '12px 14px',
+              marginBottom: '16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px'
+            }}
+          >
             <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#fff' }}>
               Import preview ({previewData.mode === 'merge' ? 'Merge' : 'Replace all'})
             </div>
@@ -353,16 +511,21 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
 
         {/* Success / Status Banner */}
         {importedSummary && (
-          <div style={{
-            background: 'rgba(16, 185, 129, 0.12)',
-            border: '1px solid rgba(16, 185, 129, 0.3)',
-            borderRadius: 'var(--radius-sm)',
-            padding: '12px 14px',
-            marginBottom: '16px',
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: '10px'
-          }}>
+          <div
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            style={{
+              background: 'rgba(16, 185, 129, 0.12)',
+              border: '1px solid rgba(16, 185, 129, 0.3)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '12px 14px',
+              marginBottom: '16px',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '10px'
+            }}
+          >
             <CheckCircle2 size={18} style={{ color: '#10b981', flexShrink: 0, marginTop: '2px' }} />
             <div style={{ fontSize: '12.5px', color: '#ffffff', lineHeight: 1.5 }}>
               <div style={{ fontWeight: 700, marginBottom: '4px' }}>

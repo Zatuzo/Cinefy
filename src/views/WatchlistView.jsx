@@ -22,6 +22,7 @@ import {
 import MovieCard from '../components/MovieCard';
 import PosterImage from '../components/PosterImage';
 import RotationBoard from '../components/RotationBoard';
+import VirtualizedMovieGrid from '../components/VirtualizedMovieGrid';
 import { classifyMovieVibe } from '../services/vibeClassifier';
 
 const QUICK_CHIPS = [
@@ -171,6 +172,8 @@ export default function WatchlistView({
 
   // Tonight's Pick Roulette state
   const [isRouletteOpen, setIsRouletteOpen] = useState(false);
+  const rouletteDialogRef = useRef(null);
+  const rouletteTriggerRef = useRef(null);
   const [rouletteMood, setRouletteMood] = useState('ALL');
   const [rouletteMaxRuntime, setRouletteMaxRuntime] = useState('ALL');
   const [rouletteDealKey, setRouletteDealKey] = useState(0);
@@ -477,6 +480,53 @@ export default function WatchlistView({
     }
   }, [isRouletteOpen, roulettePool]);
 
+  useEffect(() => {
+    if (!isRouletteOpen) return undefined;
+
+    const previouslyFocusedElement = document.activeElement;
+    rouletteDialogRef.current?.focus();
+    const handleDialogKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setIsRouletteOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusableElements = Array.from(
+        rouletteDialogRef.current?.querySelectorAll(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+        ) || []
+      ).filter((element) => element.getClientRects().length > 0);
+      if (focusableElements.length === 0) {
+        event.preventDefault();
+        rouletteDialogRef.current?.focus();
+        return;
+      }
+
+      const first = focusableElements[0];
+      const last = focusableElements[focusableElements.length - 1];
+      const focusIsOutsideDialog = !rouletteDialogRef.current?.contains(document.activeElement);
+      const focusIsOnDialog = document.activeElement === rouletteDialogRef.current;
+      if (event.shiftKey && (document.activeElement === first || focusIsOutsideDialog || focusIsOnDialog)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || focusIsOutsideDialog || focusIsOnDialog)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleDialogKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleDialogKeyDown);
+      const returnFocusTo = rouletteTriggerRef.current || previouslyFocusedElement;
+      if (returnFocusTo instanceof HTMLElement && returnFocusTo.isConnected) {
+        returnFocusTo.focus();
+      }
+    };
+  }, [isRouletteOpen]);
+
   const handleRollAgain = (excludeMovie = null) => {
     let pool = roulettePool;
     if (excludeMovie) {
@@ -509,11 +559,17 @@ export default function WatchlistView({
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
           <button
             className="btn-secondary"
-            onClick={() => { triggerDeal(roulettePool, true); setIsRouletteOpen(true); }}
+            onClick={(event) => {
+              rouletteTriggerRef.current = event.currentTarget;
+              triggerDeal(roulettePool, true);
+              setIsRouletteOpen(true);
+            }}
             disabled={watchlist.length === 0}
+            aria-haspopup="dialog"
+            aria-controls={isRouletteOpen ? 'watchlist-roulette-dialog' : undefined}
             title="Deal 3 random films from your watchlist"
             style={{
-              height: '36px',
+              height: '44px',
               padding: '0 14px',
               display: 'flex',
               alignItems: 'center',
@@ -624,6 +680,7 @@ export default function WatchlistView({
             <Search size={16} style={{ position: 'absolute', left: '14px', top: '14px', color: 'var(--text-dim)' }} />
             <input
               type="text"
+              aria-label="Search watchlist"
               placeholder="Search watchlist by title, director, or genre..."
               className="form-input"
               style={{ paddingLeft: '40px', height: '44px', fontSize: '13.5px' }}
@@ -636,6 +693,8 @@ export default function WatchlistView({
             <button
               className={`btn-secondary ${isFiltersOpen || activeFilterCount > 0 ? 'active' : ''}`}
               onClick={() => setIsFiltersOpen(!isFiltersOpen)}
+              aria-expanded={isFiltersOpen}
+              aria-controls={isFiltersOpen ? 'watchlist-filter-controls' : undefined}
               style={{
                 height: '44px',
                 padding: '0 14px',
@@ -679,10 +738,11 @@ export default function WatchlistView({
 
         {/* Collapsible Filter Row */}
         {isFiltersOpen && (
-          <div className="diary-toolbar-bottom" style={{ marginTop: '4px' }}>
+          <div id="watchlist-filter-controls" className="diary-toolbar-bottom" style={{ marginTop: '4px' }}>
             {/* Genre Select */}
             <select
               className="diary-filter-select"
+              aria-label="Filter watchlist by genre"
               value={selectedGenre}
               onChange={(e) => setSelectedGenre(e.target.value)}
             >
@@ -695,6 +755,7 @@ export default function WatchlistView({
             {/* Decade Select */}
             <select
               className="diary-filter-select"
+              aria-label="Filter watchlist by decade"
               value={selectedDecade}
               onChange={(e) => setSelectedDecade(e.target.value)}
             >
@@ -707,6 +768,7 @@ export default function WatchlistView({
             {/* Sort Select */}
             <select
               className="diary-filter-select"
+              aria-label="Sort watchlist"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
             >
@@ -721,7 +783,7 @@ export default function WatchlistView({
       </div>
 
       {/* Quick Filter Chips */}
-      <div className="watchlist-quick-chips">
+      <div className="watchlist-quick-chips" role="group" aria-label="Quick filters and sorting">
         {QUICK_CHIPS.map(chip => {
           const isActive = activeChips.includes(chip.id);
           return (
@@ -766,6 +828,11 @@ export default function WatchlistView({
         )}
       </div>
 
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {filteredFilms.length} {filteredFilms.length === 1 ? 'film matches' : 'films match'}.
+        {' '}{activeFilterCount} {activeFilterCount === 1 ? 'active filter' : 'active filters'}.
+      </div>
+
       {/* 4. Film Display */}
       {filteredFilms.length === 0 ? (
         <div className="empty-state-card" style={{ padding: '60px 24px', textAlign: 'center' }}>
@@ -789,19 +856,18 @@ export default function WatchlistView({
         /* =========================================================
            VIEW MODE A: POSTER GRID VIEW
            ========================================================= */
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
-          gap: '20px'
-        }}>
-          {visibleFilms.map(film => (
+        <VirtualizedMovieGrid
+          items={visibleFilms}
+          itemKey={(film, index) => film.id || film.name || film.Name || film.title || index}
+          columnGap={20}
+          rowGap={20}
+          renderItem={(film) => (
             <MovieCard
-              key={film.id || film.name}
               movie={film}
               onSelect={onSelectMovie}
             />
-          ))}
-        </div>
+          )}
+        />
       ) : (
         /* =========================================================
            VIEW MODE B: LETTERBOXD-STYLE WORKSTATION TABLE
@@ -965,6 +1031,12 @@ export default function WatchlistView({
             }
           `}</style>
           <div
+            id="watchlist-roulette-dialog"
+            ref={rouletteDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="watchlist-roulette-title"
+            tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
@@ -983,11 +1055,11 @@ export default function WatchlistView({
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Dice5 size={20} style={{ color: 'var(--accent-ruby)' }} />
-                  <h2 style={{ fontSize: '20px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
+                  <h2 id="watchlist-roulette-title" style={{ fontSize: '20px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
                     Tonight&apos;s Pick
                   </h2>
                 </div>
-                <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                <p role="status" aria-live="polite" aria-atomic="true" style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
                   {roulettePool.length} matching {roulettePool.length === 1 ? 'film' : 'films'} in your watchlist
                 </p>
               </div>
@@ -996,7 +1068,7 @@ export default function WatchlistView({
                 className="btn-secondary"
                 onClick={() => setIsRouletteOpen(false)}
                 aria-label="Close Tonight's Pick"
-                style={{ padding: '6px 8px', borderRadius: '8px' }}
+                style={{ minWidth: '44px', minHeight: '44px', padding: '6px 8px', borderRadius: '8px' }}
               >
                 <X size={16} />
               </button>
@@ -1004,7 +1076,7 @@ export default function WatchlistView({
 
             {/* Quick Filters */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginBottom: '20px', padding: '12px 14px', borderRadius: '12px', background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.07)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <div role="group" aria-label="Filter by mood" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                 <span style={{ fontSize: '11px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-dim)', marginRight: '4px' }}>
                   Mood
                 </span>
@@ -1018,7 +1090,9 @@ export default function WatchlistView({
                     key={opt.id}
                     type="button"
                     onClick={() => setRouletteMood(opt.id)}
+                    aria-pressed={rouletteMood === opt.id}
                     style={{
+                      minHeight: '44px',
                       padding: '5px 11px',
                       borderRadius: '999px',
                       fontSize: '12px',
@@ -1034,7 +1108,7 @@ export default function WatchlistView({
                 ))}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <div role="group" aria-label="Filter by runtime" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                 <span style={{ fontSize: '11px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-dim)', marginRight: '4px' }}>
                   Runtime
                 </span>
@@ -1048,7 +1122,9 @@ export default function WatchlistView({
                     key={String(opt.id)}
                     type="button"
                     onClick={() => setRouletteMaxRuntime(opt.id)}
+                    aria-pressed={rouletteMaxRuntime === opt.id}
                     style={{
+                      minHeight: '44px',
                       padding: '5px 11px',
                       borderRadius: '999px',
                       fontSize: '12px',
