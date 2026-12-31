@@ -80,7 +80,6 @@
   border: none;
   border-radius: 0;
   padding: 0;
-  cursor: pointer;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -108,6 +107,20 @@
   border: none;
   box-shadow: none;
   transform: none;
+}
+
+.media-card-action {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
 }
 
 /* Poster Container: strict aspect-[2/3], rounded-lg/rounded-xl, overflow-hidden */
@@ -545,6 +558,17 @@
   margin: auto;
 }
 
+.upload-status-message {
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
 /* =========================================================
    7. FORM INPUTS & SELECTS
    ========================================================= */
@@ -582,7 +606,7 @@
 }
 
 .form-input::placeholder, .form-textarea::placeholder {
-  color: var(--text-dim);
+  color: var(--text-muted);
 }
 
 /* =========================================================
@@ -759,10 +783,27 @@
 }
 
 .rotation-card-body {
+  position: relative;
   display: flex;
   gap: 12px;
-  cursor: pointer;
   flex: 1;
+}
+
+.rotation-card-body.is-actionable {
+  cursor: pointer;
+}
+
+.rotation-card-body-action {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
 }
 
 .rotation-card-poster {

@@ -38,7 +38,7 @@
   --text-primary: #ffffff;          /* 100% white for titles and primary labels */
   --text-secondary: #cbd5e1;        /* High contrast silver-slate for subtitles & metadata */
   --text-muted: #8493a8;            /* Legible muted gray for secondary body/dates */
-  --text-dim: #475569;              /* Strictly for icons, inactive states, and subtle dividers */
+  --text-dim: #475569;              /* Low-emphasis detail/icons; placeholders use --text-muted */
 
   /* Borders & Dividers */
   --border-subtle: rgba(255, 255, 255, 0.08);

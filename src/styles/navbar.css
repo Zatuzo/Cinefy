@@ -84,7 +84,6 @@
   gap: 5px;
   cursor: pointer;
   transition: color 0.16s ease, background 0.16s ease;
-  outline: none;
 }
 
 .cf-rail-item:hover {
@@ -387,9 +386,6 @@
     display: none;
   }
 
-  .cf-mobile-tabs {
-    display: flex;
-  }
   .cf-main-wrapper {
     margin-left: 0;
     width: 100%;
@@ -424,12 +420,20 @@
   -webkit-backdrop-filter: blur(12px);
   border-top: 1px solid rgba(255, 255, 255, 0.07);
   align-items: stretch;
-  justify-content: space-around;
+  justify-content: flex-start;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.cf-mobile-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .cf-mobile-tab {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 0 0 52px;
+  min-width: 44px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -459,6 +463,7 @@
 
 .cf-mobile-tab-log {
   flex: 0 0 46px;
+  min-width: 46px;
   align-items: center;
   justify-content: center;
   color: #ffffff;
@@ -475,6 +480,7 @@
 
 .cf-mobile-tab-avatar {
   flex: 0 0 44px;
+  min-width: 44px;
   align-items: center;
   justify-content: center;
   color: var(--text-muted);
@@ -495,4 +501,10 @@
   width: 30px;
   height: 30px;
   font-size: 12px;
+}
+
+@media (max-width: 768px) {
+  .cf-mobile-tabs {
+    display: flex;
+  }
 }

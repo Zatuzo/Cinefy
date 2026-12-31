@@ -16,6 +16,11 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
   const [hasExistingLibrary, setHasExistingLibrary] = useState(false);
   const [previewData, setPreviewData] = useState(null);
   const existingLibraryRef = useRef({ diary: [], watchedOnly: [], watchlist: [] });
+  const dialogRef = useRef(null);
+  const closeButtonRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   // Load the existing library (IndexedDB first, localStorage fallback) to enable merge mode
   useEffect(() => {
@@ -51,6 +56,59 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
       setHasExistingLibrary(hasAny);
     })();
     return () => { active = false; };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const previouslyFocusedElement = document.activeElement;
+    closeButtonRef.current?.focus();
+
+    const handleDialogKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+
+      if (event.key !== 'Tab') return;
+
+      const dialog = dialogRef.current;
+      const focusableElements = Array.from(
+        dialog?.querySelectorAll(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+        ) || []
+      ).filter((element) => element.getClientRects().length > 0);
+
+      if (focusableElements.length === 0) {
+        event.preventDefault();
+        dialog?.focus();
+        return;
+      }
+
+      const first = focusableElements[0];
+      const last = focusableElements[focusableElements.length - 1];
+      const focusIsOutsideDialog = !dialog.contains(document.activeElement);
+
+      if (event.shiftKey && (document.activeElement === first || focusIsOutsideDialog)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || focusIsOutsideDialog)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleDialogKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleDialogKeyDown);
+      if (
+        previouslyFocusedElement instanceof HTMLElement &&
+        previouslyFocusedElement !== document.body
+      ) {
+        previouslyFocusedElement.focus();
+      }
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -167,7 +225,16 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ width: 'min(540px, 92vw)' }}>
+      <div
+        ref={dialogRef}
+        className="modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="upload-modal-title"
+        tabIndex="-1"
+        onClick={(e) => e.stopPropagation()}
+        style={{ width: 'min(540px, 92vw)' }}
+      >
         {/* Modal Header */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -183,10 +250,15 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
             }}>
               <FileSpreadsheet size={16} />
             </div>
-            <h2 style={{ fontSize: '18px', fontWeight: '800', color: '#ffffff' }}>Import Letterboxd Data</h2>
+            <h2 id="upload-modal-title" style={{ fontSize: '18px', fontWeight: '800', color: '#ffffff' }}>
+              Import Letterboxd Data
+            </h2>
           </div>
           <button
+            ref={closeButtonRef}
+            type="button"
             onClick={onClose}
+            aria-label="Close import dialog"
             style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '4px' }}
           >
             <X size={18} />
@@ -258,7 +330,18 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
         )}
 
         {/* Drag & Drop Area */}
-        <div
+        <input
+          ref={fileInputRef}
+          id="file-upload-input"
+          type="file"
+          multiple
+          accept=".csv,.zip"
+          style={{ display: 'none' }}
+          onChange={(e) => handleFiles(Array.from(e.target.files))}
+        />
+
+        <button
+          type="button"
           style={{
             border: `2px dashed ${dragActive ? 'var(--accent-ruby)' : 'var(--border-hover)'}`,
             borderRadius: 'var(--radius-md)',
@@ -267,23 +350,22 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
             background: dragActive ? 'rgba(251, 54, 64, 0.08)' : '#0e141e',
             transition: 'all var(--transition-fast)',
             cursor: 'pointer',
-            marginBottom: '18px'
+            marginBottom: '18px',
+            width: '100%',
+            color: 'inherit',
+            fontFamily: 'inherit',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center'
           }}
           onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
           onDragLeave={() => setDragActive(false)}
           onDrop={handleDrop}
-          onClick={() => document.getElementById('file-upload-input').click()}
+          onClick={() => fileInputRef.current?.click()}
+          aria-label="Choose Letterboxd ZIP or CSV files"
+          aria-describedby="file-upload-hint"
         >
-          <input
-            id="file-upload-input"
-            type="file"
-            multiple
-            accept=".csv,.zip"
-            style={{ display: 'none' }}
-            onChange={(e) => handleFiles(Array.from(e.target.files))}
-          />
-
-          <div style={{
+          <span style={{
             width: '48px',
             height: '48px',
             borderRadius: '50%',
@@ -295,15 +377,15 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
             marginBottom: '12px'
           }}>
             <Upload size={22} />
-          </div>
+          </span>
 
-          <div style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff', marginBottom: '4px' }}>
+          <span style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff', marginBottom: '4px' }}>
             Click or drag & drop Letterboxd .zip or .csv files
-          </div>
-          <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+          </span>
+          <span id="file-upload-hint" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
             Drop your exported <b>.zip</b> directly, or select individual CSVs
-          </div>
-        </div>
+          </span>
+        </button>
 
         {/* Progress Bar */}
         {isProcessing && (
@@ -315,6 +397,16 @@ export default function UploadModal({ isOpen, onClose, onDataLoaded, onNavigateD
             <div style={{ width: '100%', height: '5px', background: '#1e2838', borderRadius: '3px', overflow: 'hidden' }}>
               <div style={{ width: progress > 0 ? `${progress}%` : '100%', height: '100%', background: 'var(--accent-ruby)', transition: 'width 0.15s ease' }} />
             </div>
+          </div>
+        )}
+
+        {!isProcessing && !previewData && !importedSummary && statusMsg && (
+          <div
+            className="upload-status-message"
+            role="status"
+            aria-live="polite"
+          >
+            {statusMsg}
           </div>
         )}
 

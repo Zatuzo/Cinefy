@@ -14,14 +14,20 @@ export default function MovieCard({ movie, onSelect, badge = null, className = '
     ? filmDirector.split(',')[0].trim()
     : null;
   const ratingVal = movie.rating || movie.Rating;
+  const accessibleLabel = [
+    filmName,
+    filmYear,
+    directorName && `Directed by ${directorName}`,
+    ratingVal && `${Number(ratingVal).toFixed(1)} out of 5 stars`,
+    (typeof badge === 'string' || typeof badge === 'number') && badge
+  ].filter(Boolean).join(', ');
 
   return (
     <div
       className={`media-card ${className}`}
-      onClick={() => onSelect && onSelect(movie)}
       title={`${filmName} (${filmYear})`}
     >
-      <div className="poster-wrapper">
+      <div className="poster-wrapper" aria-hidden={onSelect ? 'true' : undefined}>
         <PosterImage
           src={posterUrl}
           name={filmName}
@@ -37,7 +43,7 @@ export default function MovieCard({ movie, onSelect, badge = null, className = '
         )}
       </div>
 
-      <div className="card-text-container">
+      <div className="card-text-container" aria-hidden={onSelect ? 'true' : undefined}>
         <div className="card-title">
           {filmName}
         </div>
@@ -55,6 +61,15 @@ export default function MovieCard({ movie, onSelect, badge = null, className = '
           )}
         </div>
       </div>
+
+      {onSelect && (
+        <button
+          type="button"
+          className="media-card-action"
+          onClick={() => onSelect(movie)}
+          aria-label={`Open ${accessibleLabel}`}
+        />
+      )}
     </div>
   );
 }

@@ -206,17 +206,12 @@ export default function RotationBoard({ userId, watchlist = [], diary = [], onSe
                   )}
                 </div>
 
-                <div
-                  className="rotation-card-body"
-                  onClick={() => movie && onSelectMovie && onSelectMovie(movie)}
-                  role={onSelectMovie ? 'button' : undefined}
-                  tabIndex={onSelectMovie ? 0 : undefined}
-                >
-                  <div className="rotation-card-poster">
+                <div className={`rotation-card-body ${movie && onSelectMovie ? 'is-actionable' : ''}`}>
+                  <div className="rotation-card-poster" aria-hidden={movie && onSelectMovie ? 'true' : undefined}>
                     <PosterImage src={poster} name={title} year={year} />
                   </div>
 
-                  <div className="rotation-card-info">
+                  <div className="rotation-card-info" aria-hidden={movie && onSelectMovie ? 'true' : undefined}>
                     <h3 className="rotation-card-title">{title}</h3>
                     <div className="rotation-card-meta">
                       <span>{year}</span>
@@ -234,6 +229,15 @@ export default function RotationBoard({ userId, watchlist = [], diary = [], onSe
                       </div>
                     )}
                   </div>
+
+                  {movie && onSelectMovie && (
+                    <button
+                      type="button"
+                      className="rotation-card-body-action"
+                      onClick={() => onSelectMovie(movie)}
+                      aria-label={`Open ${title} (${year})${runtime ? `, ${runtime} minutes` : ''}${director ? `, directed by ${director}` : ''}`}
+                    />
+                  )}
                 </div>
 
                 <div className="rotation-card-actions">

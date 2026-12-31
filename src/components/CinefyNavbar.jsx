@@ -719,6 +719,7 @@ export default function CinefyNavbar({
                 className={`cf-rail-item ${isActive ? 'active' : ''}`}
                 onClick={() => setTab(link.id)}
                 aria-label={link.label}
+                aria-current={isActive ? 'page' : undefined}
                 title={link.label}
               >
                 {isActive && (
@@ -766,6 +767,7 @@ export default function CinefyNavbar({
               className={`cf-mobile-tab ${isActive ? 'active' : ''}`}
               onClick={() => setTab(link.id)}
               aria-label={link.label}
+              aria-current={isActive ? 'page' : undefined}
             >
               <Icon size={19} strokeWidth={isActive ? 2.3 : 1.75} />
               <span>{link.label}</span>
